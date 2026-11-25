@@ -1,0 +1,97 @@
+package org.grit.daynomy.portfolio.service;
+
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.grit.daynomy.common.exception.BusinessException;
+import org.grit.daynomy.external.ExternalErrorCode;
+import org.grit.daynomy.portfolio.ai.PortfolioNewsEventExtractor;
+import org.grit.daynomy.portfolio.config.PortfolioNewsCollectionSettings;
+import org.grit.daynomy.portfolio.domain.PortfolioAnalysisSourceDocument;
+import org.grit.daynomy.portfolio.domain.PortfolioNewsCollection;
+import org.grit.daynomy.portfolio.repository.PortfolioNewsEventRepository;
+import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
+
+class PortfolioNewsEventServiceTest {
+  private static final Instant NOW = Instant.parse("2026-11-25T00:00:00Z");
+  private final PortfolioNewsEventExtractor extractor = mock(PortfolioNewsEventExtractor.class);
+  private final PortfolioNewsEventRepository repository = mock(PortfolioNewsEventRepository.class);
+  private final PortfolioNewsCollectionSettings settings =
+      new PortfolioNewsCollectionSettings(6, 18, Duration.ofMinutes(2), Duration.ofDays(7));
+
+  @Test
+  void disabledExtractionDoesNotReadDatabaseOrCallAi() {
+    service(false).processPending();
+    verifyNoInteractions(repository, extractor);
+  }
+
+  @Test
+  void recordsValidationFailureSeparatelyFromEmptyAndRestoresLoggingContext() {
+    var one = source("https://example.com/one");
+    var two = source("https://example.com/two");
+    var id1 = UUID.randomUUID();
+    var id2 = UUID.randomUUID();
+    when(extractor.version()).thenReturn("v1");
+    when(repository.pending("v1", NOW, 6)).thenReturn(List.of(one, two));
+    when(repository.claim(one.key(), "v1", NOW, 18)).thenReturn(Optional.of(id1));
+    when(repository.claim(two.key(), "v1", NOW, 18)).thenReturn(Optional.of(id2));
+    when(extractor.extract(eq(one), any()))
+        .thenThrow(new BusinessException(ExternalErrorCode.AI_PORTFOLIO_ANALYSIS_FAILED));
+    when(extractor.extract(eq(two), any()))
+        .thenAnswer(
+            invocation -> {
+              assertThat(MDC.get("eventExtractionId")).isEqualTo(id2.toString());
+              return List.of();
+            });
+    MDC.put("eventExtractionId", "outer");
+    try {
+      service(true).processPending();
+      verify(repository).fail(id1, "INVALID_EVENT_RESPONSE", NOW);
+      verify(repository).complete(id2, two, "v1", List.of(), NOW);
+      verify(repository, never()).complete(eq(id1), any(), anyString(), anyList(), any());
+      assertThat(MDC.get("eventExtractionId")).isEqualTo("outer");
+    } finally {
+      MDC.remove("eventExtractionId");
+    }
+  }
+
+  @Test
+  void noReservationMeansNoExternalCall() {
+    var source = source("https://example.com/one");
+    when(extractor.version()).thenReturn("v1");
+    when(repository.pending("v1", NOW, 6)).thenReturn(List.of(source));
+    when(repository.claim(source.key(), "v1", NOW, 18)).thenReturn(Optional.empty());
+    service(true).processPending();
+    verify(extractor, never()).extract(any(), any());
+  }
+
+  @Test
+  void schedulerProcessesExistingSourcesEvenIfNewCollectionFails() {
+    var collection = mock(PortfolioNewsCollectionService.class);
+    var events = mock(PortfolioNewsEventService.class);
+    doThrow(new IllegalStateException("private-provider-error")).when(collection).collect();
+    new PortfolioNewsCollectionScheduler(collection, events).collect();
+    verify(events).processPending();
+  }
+
+  private PortfolioNewsEventService service(boolean enabled) {
+    return new PortfolioNewsEventService(
+        extractor, repository, settings, enabled, 6, 18, Clock.fixed(NOW, ZoneOffset.UTC));
+  }
+
+  private PortfolioNewsCollection.Source source(String url) {
+    return PortfolioNewsCollection.Source.from(
+        url,
+        new PortfolioAnalysisSourceDocument("title", "original body", LocalDate.of(2026, 11, 20)));
+  }
+}

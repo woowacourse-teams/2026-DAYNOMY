@@ -6,6 +6,7 @@ import static org.mockito.Mockito.*;
 import java.time.Duration;
 import org.grit.daynomy.portfolio.service.PortfolioNewsCollectionScheduler;
 import org.grit.daynomy.portfolio.service.PortfolioNewsCollectionService;
+import org.grit.daynomy.portfolio.service.PortfolioNewsEventService;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.convert.ApplicationConversionService;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -22,7 +23,8 @@ class PortfolioNewsCollectionSettingsTest {
               PortfolioNewsCollectionSettings.class, PortfolioNewsCollectionScheduler.class)
           .withBean(
               PortfolioNewsCollectionService.class,
-              () -> mock(PortfolioNewsCollectionService.class));
+              () -> mock(PortfolioNewsCollectionService.class))
+          .withBean(PortfolioNewsEventService.class, () -> mock(PortfolioNewsEventService.class));
 
   @Test
   void collectionIsDisabledByDefaultAndExplicitlyEnabled() {
