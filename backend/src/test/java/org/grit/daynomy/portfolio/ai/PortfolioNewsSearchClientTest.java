@@ -1,0 +1,161 @@
+package org.grit.daynomy.portfolio.ai;
+
+import static org.assertj.core.api.Assertions.*;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
+import org.grit.daynomy.common.exception.BusinessException;
+import org.grit.daynomy.portfolio.domain.PortfolioNewsTarget;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.web.client.HttpStatusCodeException;
+import org.springframework.web.client.RestClient;
+
+class PortfolioNewsSearchClientTest {
+  private final ObjectMapper mapper = new ObjectMapper();
+  private final MockWebServer server = new MockWebServer();
+  private PortfolioNewsSearchClient client;
+  private final PortfolioNewsTarget target = new PortfolioNewsTarget("asset:1", "삼성전자");
+  private final LocalDate date = LocalDate.of(2026, 11, 25);
+
+  @BeforeEach
+  void setup() throws Exception {
+    server.start();
+    client =
+        new PortfolioNewsSearchClient(
+            RestClient.builder(), server.url("/").toString(), "test-key", "test-model");
+  }
+
+  @AfterEach
+  void close() throws Exception {
+    server.shutdown();
+  }
+
+  @Test
+  void acceptsOnlyConsultedArticleUrlsAndBoundsSearchWork() throws Exception {
+    server.enqueue(
+        new MockResponse()
+            .setBody(
+                response(
+                    "completed",
+                    true,
+                    "completed",
+                    List.of("https://example.com/article?utm_source=x"),
+                    "{\"urls\":[\"https://example.com/article\"]}")));
+    assertThat(client.search(target, date)).containsExactly("https://example.com/article");
+    var request = server.takeRequest(1, TimeUnit.SECONDS);
+    var body = mapper.readTree(request.getBody().readUtf8());
+    assertThat(body.path("max_tool_calls").asInt()).isEqualTo(2);
+    assertThat(body.path("reasoning").path("effort").asText()).isEqualTo("none");
+    assertThat(body.path("max_output_tokens").asInt()).isEqualTo(1200);
+    assertThat(body.path("store").asBoolean()).isFalse();
+    assertThat(body.path("include").toString()).contains("web_search_call.action.sources");
+    assertThat(mapper.readTree(body.path("input").asText()).path("from").asText())
+        .isEqualTo("2026-11-23");
+  }
+
+  @Test
+  void completedSearchWithNoCandidatesIsEmptyButMissingSearchIsFailure() throws Exception {
+    server.enqueue(
+        new MockResponse()
+            .setBody(response("completed", true, "completed", List.of(), "{\"urls\":[]}")));
+    assertThat(client.search(target, date)).isEmpty();
+    server.enqueue(
+        new MockResponse()
+            .setBody(response("completed", false, "completed", List.of(), "{\"urls\":[]}")));
+    assertThatThrownBy(() -> client.search(target, date)).isInstanceOf(BusinessException.class);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"missing_sources", "open_page"})
+  void missingSearchMetadataDoesNotBecomeNoNews(String defect) throws Exception {
+    var root =
+        mapper.readTree(response("completed", true, "completed", List.of(), "{\"urls\":[]}"));
+    var action = (ObjectNode) root.path("output").get(0).path("action");
+    if ("missing_sources".equals(defect)) action.remove("sources");
+    else action.put("type", "open_page");
+    server.enqueue(new MockResponse().setBody(root.toString()));
+    assertThatThrownBy(() -> client.search(target, date)).isInstanceOf(BusinessException.class);
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "https://example.com/invented",
+        "https://example.com/",
+        "https://user:secret@example.com/article",
+        "file:///tmp/article"
+      })
+  void rejectsUnconsultedOrNonArticleUrls(String url) throws Exception {
+    server.enqueue(
+        new MockResponse()
+            .setBody(
+                response(
+                    "completed",
+                    true,
+                    "completed",
+                    List.of("https://example.com/article"),
+                    mapper.writeValueAsString(Map.of("urls", List.of(url))))));
+    assertThatThrownBy(() -> client.search(target, date)).isInstanceOf(BusinessException.class);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"null", "{}", "invalid", "{\"urls\":null}", "{\"urls\":[1]}"})
+  void malformedOutputNeverBecomesNoNews(String output) throws Exception {
+    server.enqueue(
+        new MockResponse().setBody(response("completed", true, "completed", List.of(), output)));
+    assertThatThrownBy(() -> client.search(target, date)).isInstanceOf(BusinessException.class);
+  }
+
+  @Test
+  void incompleteOrFailedSearchIsNotEmpty() throws Exception {
+    server.enqueue(
+        new MockResponse()
+            .setBody(response("incomplete", true, "completed", List.of(), "{\"urls\":[]}")));
+    assertThatThrownBy(() -> client.search(target, date)).isInstanceOf(BusinessException.class);
+    server.enqueue(
+        new MockResponse()
+            .setBody(response("completed", true, "failed", List.of(), "{\"urls\":[]}")));
+    assertThatThrownBy(() -> client.search(target, date)).isInstanceOf(BusinessException.class);
+  }
+
+  @Test
+  void providerFailureIsNotRetriedOutsideTheReservedBudget() {
+    server.enqueue(new MockResponse().setResponseCode(429).setBody("private provider error"));
+    assertThatThrownBy(() -> client.search(target, date))
+        .isInstanceOf(HttpStatusCodeException.class);
+    assertThat(server.getRequestCount()).isEqualTo(1);
+  }
+
+  private String response(
+      String status, boolean searched, String searchStatus, List<String> urls, String output)
+      throws Exception {
+    var items = new java.util.ArrayList<Map<String, Object>>();
+    if (searched)
+      items.add(
+          Map.of(
+              "type",
+              "web_search_call",
+              "status",
+              searchStatus,
+              "action",
+              Map.of(
+                  "type",
+                  "search",
+                  "sources",
+                  urls.stream().map(url -> Map.of("url", url)).toList())));
+    items.add(
+        Map.of(
+            "type", "message", "content", List.of(Map.of("type", "output_text", "text", output))));
+    return mapper.writeValueAsString(Map.of("status", status, "output", items));
+  }
+}
