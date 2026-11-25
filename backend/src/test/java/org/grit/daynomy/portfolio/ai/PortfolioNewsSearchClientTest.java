@@ -64,6 +64,22 @@ class PortfolioNewsSearchClientTest {
   }
 
   @Test
+  void identitySearchHasNoNewsDateWindowAndStillRequiresConsultedSources() throws Exception {
+    server.enqueue(
+        new MockResponse()
+            .setBody(response("completed", true, "completed", List.of(), "{\"urls\":[]}")));
+    assertThat(client.searchIdentity(target, date)).isEmpty();
+    var request = mapper.readTree(server.takeRequest(1, TimeUnit.SECONDS).getBody().readUtf8());
+    assertThat(mapper.readTree(request.path("input").asText()).has("from")).isFalse();
+    assertThat(request.path("instructions").asText()).contains("거래소", "추측하지");
+    server.enqueue(
+        new MockResponse()
+            .setBody(response("completed", false, "completed", List.of(), "{\"urls\":[]}")));
+    assertThatThrownBy(() -> client.searchIdentity(target, date))
+        .isInstanceOf(BusinessException.class);
+  }
+
+  @Test
   void completedSearchWithNoCandidatesIsEmptyButMissingSearchIsFailure() throws Exception {
     server.enqueue(
         new MockResponse()

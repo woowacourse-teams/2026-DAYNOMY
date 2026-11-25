@@ -80,7 +80,9 @@ class PortfolioNewsEventServiceTest {
     var collection = mock(PortfolioNewsCollectionService.class);
     var events = mock(PortfolioNewsEventService.class);
     doThrow(new IllegalStateException("private-provider-error")).when(collection).collect();
-    new PortfolioNewsCollectionScheduler(collection, events).collect();
+    var identities = mock(PortfolioAssetIdentityService.class);
+    new PortfolioNewsCollectionScheduler(collection, events, identities).collect();
+    verify(identities).resolve();
     verify(events).processPending();
   }
 

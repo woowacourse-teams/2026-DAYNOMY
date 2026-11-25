@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import java.time.Duration;
+import org.grit.daynomy.portfolio.service.PortfolioAssetIdentityService;
 import org.grit.daynomy.portfolio.service.PortfolioNewsCollectionScheduler;
 import org.grit.daynomy.portfolio.service.PortfolioNewsCollectionService;
 import org.grit.daynomy.portfolio.service.PortfolioNewsEventService;
@@ -24,7 +25,9 @@ class PortfolioNewsCollectionSettingsTest {
           .withBean(
               PortfolioNewsCollectionService.class,
               () -> mock(PortfolioNewsCollectionService.class))
-          .withBean(PortfolioNewsEventService.class, () -> mock(PortfolioNewsEventService.class));
+          .withBean(PortfolioNewsEventService.class, () -> mock(PortfolioNewsEventService.class))
+          .withBean(
+              PortfolioAssetIdentityService.class, () -> mock(PortfolioAssetIdentityService.class));
 
   @Test
   void collectionIsDisabledByDefaultAndExplicitlyEnabled() {

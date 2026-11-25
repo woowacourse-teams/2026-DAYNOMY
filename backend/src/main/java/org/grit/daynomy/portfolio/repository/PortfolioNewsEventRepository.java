@@ -40,7 +40,7 @@ public class PortfolioNewsEventRepository {
     return jdbc.sql(
             """
         SELECT s.* FROM portfolio_news_sources s
-        WHERE NOT EXISTS (SELECT 1 FROM portfolio_news_event_extractions r WHERE r.source_key=s.source_key AND r.extraction_version=:version
+        WHERE s.eligible_for_events=true AND NOT EXISTS (SELECT 1 FROM portfolio_news_event_extractions r WHERE r.source_key=s.source_key AND r.extraction_version=:version
           AND (r.status IN ('RUNNING','SUCCESS','EMPTY') OR r.started_at > :recent))
           AND (SELECT count(*) FROM portfolio_news_event_extractions r WHERE r.source_key=s.source_key AND r.extraction_version=:version) < 2
         ORDER BY s.first_collected_at,s.source_key LIMIT :limit
@@ -73,7 +73,7 @@ public class PortfolioNewsEventRepository {
     boolean unavailable =
         jdbc.sql(
                 """
-        SELECT NOT EXISTS (SELECT 1 FROM portfolio_news_sources WHERE source_key=:key)
+        SELECT NOT EXISTS (SELECT 1 FROM portfolio_news_sources WHERE source_key=:key AND eligible_for_events=true)
           OR EXISTS (SELECT 1 FROM portfolio_news_event_extractions WHERE status='RUNNING')
           OR (SELECT count(*) FROM portfolio_news_event_extractions WHERE started_at >= :dayStart) >= :dailyLimit
           OR (SELECT count(*) FROM portfolio_news_event_extractions WHERE source_key=:key AND extraction_version=:version) >= 2

@@ -29,7 +29,7 @@ public class PortfolioNewsCollectionRepository {
           SELECT 'macro:KR' AS key, '한국 경제 금리 환율 정책 규제 주요 경제지표' AS query
           UNION ALL SELECT 'macro:US', '미국 세계 경제 금리 무역 정책 규제 주요 경제지표'
           UNION ALL
-          SELECT 'asset:' || a.id, a.name || ' (' || a.asset_code || ', ' || coalesce(a.market, '') || ') 기업 주요 뉴스'
+          SELECT 'asset:' || a.id, concat_ws(' / ', a.name, nullif(a.name_ko, ''), (SELECT string_agg(x.alias, ' / ' ORDER BY x.alias) FROM portfolio_asset_aliases x WHERE x.asset_id=a.id)) || ' (' || a.asset_code || ', ' || coalesce(a.market, '') || ') 기업 주요 뉴스'
           FROM assets a WHERE a.listed = true AND a.category IN ('STOCK', 'ETF')
             AND EXISTS (SELECT 1 FROM portfolio_holdings h WHERE h.asset_id = a.id AND h.quantity > 0)
         )
@@ -67,12 +67,17 @@ public class PortfolioNewsCollectionRepository {
                 """
         SELECT EXISTS (SELECT 1 FROM portfolio_news_collection_runs WHERE status = 'RUNNING')
           OR (SELECT count(*) FROM portfolio_news_collection_runs WHERE started_at >= :dayStart) >= :dailyLimit
+          OR (:alias AND (SELECT count(*) FROM portfolio_news_collection_runs WHERE target_key LIKE 'alias:%' AND started_at >= :dayStart) >= 6)
           OR EXISTS (SELECT 1 FROM portfolio_news_collection_runs WHERE target_key = :key AND started_at >= :recent)
         """)
             .param("dayStart", Timestamp.from(dayStart))
             .param("dailyLimit", dailyLimit)
             .param("key", targetKey)
-            .param("recent", Timestamp.from(now.minus(Duration.ofHours(1))))
+            .param("alias", targetKey.startsWith("alias:"))
+            .param(
+                "recent",
+                Timestamp.from(
+                    now.minus(Duration.ofHours(targetKey.startsWith("alias:") ? 24 : 1))))
             .query(Boolean.class)
             .single();
     if (unavailable) return Optional.empty();
@@ -115,10 +120,13 @@ public class PortfolioNewsCollectionRepository {
       jdbc.sql(
               """
           INSERT INTO portfolio_news_sources(source_key, url, title, body, body_truncated,
-            published_on, first_collected_at, last_collected_at)
-          VALUES (:key, :url, :title, :body, :truncated, :published, :now, :now)
-          ON CONFLICT (source_key) DO UPDATE SET last_collected_at = greatest(portfolio_news_sources.last_collected_at, EXCLUDED.last_collected_at)
+            published_on, first_collected_at, last_collected_at, eligible_for_events)
+          VALUES (:key, :url, :title, :body, :truncated, :published, :now, :now,
+            (SELECT target_key NOT LIKE 'alias:%' OR target_key LIKE 'alias:%:news' FROM portfolio_news_collection_runs WHERE id=:run))
+          ON CONFLICT (source_key) DO UPDATE SET last_collected_at = greatest(portfolio_news_sources.last_collected_at, EXCLUDED.last_collected_at),
+            eligible_for_events = portfolio_news_sources.eligible_for_events OR EXCLUDED.eligible_for_events
           """)
+          .param("run", id)
           .param("key", source.key())
           .param("url", source.url())
           .param("title", source.title())
