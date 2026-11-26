@@ -39,6 +39,34 @@ class PortfolioNewsCollectionServiceTest {
   private final PortfolioNewsTarget second = new PortfolioNewsTarget("asset:1", "삼성전자");
 
   @Test
+  void targetedRecoveryHonorsReservationAndReturnsReadableSourcesOnly() {
+    when(repository.claim(second.key(), NOW, 18)).thenReturn(Optional.empty());
+    assertThat(service.collect(second).failureReason()).isEqualTo("COLLECTION_NOT_RESERVED");
+    verifyNoInteractions(search, documents);
+    var run = UUID.randomUUID();
+    when(repository.claim(second.key(), NOW, 18)).thenReturn(Optional.of(run));
+    var good = "https://example.com/story-one";
+    var bad = "https://example.com/story-two";
+    when(search.search(eq(second), any())).thenReturn(List.of(good, bad));
+    when(documents.fetchAll(List.of(good, bad)))
+        .thenReturn(
+            Map.of(
+                good,
+                Optional.of(
+                    new org.grit.daynomy.portfolio.domain.PortfolioAnalysisSourceDocument(
+                        "title", "verified body", LocalDate.of(2026, 11, 25))),
+                bad,
+                Optional.empty()));
+    var result = service.collect(second);
+    assertThat(result.status()).isEqualTo(PortfolioNewsCollection.Status.PARTIAL);
+    assertThat(result.sources())
+        .extracting(PortfolioNewsCollection.Source::url)
+        .containsExactly(good);
+    verify(repository).complete(run, result, NOW);
+    verify(repository, never()).targets(anyInt());
+  }
+
+  @Test
   void reservesBeforeSearchContinuesAfterFailureAndKeepsFailureDistinctFromEmpty() {
     UUID one = UUID.randomUUID(), two = UUID.randomUUID();
     when(repository.targets(6)).thenReturn(List.of(first, second));

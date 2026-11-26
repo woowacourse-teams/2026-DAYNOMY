@@ -86,6 +86,45 @@ class PortfolioNewsEventServiceTest {
     verify(events).processPending();
   }
 
+  @Test
+  void recoveryStopsBeforeAnotherExtractionWhenTimeBudgetIsInsufficient() {
+    var one = source("https://example.com/story");
+    assertThat(service(true).processSources(List.of(one), System.nanoTime())).isEmpty();
+    verify(repository, never()).claim(anyString(), anyString(), any(), anyInt());
+    verify(extractor, never()).extract(any(), any());
+  }
+
+  @Test
+  void recoveryReturnsOnlyEventsWhoseValidatedExtractionWasSaved() {
+    var one = source("https://example.com/one");
+    var two = source("https://example.com/two");
+    var id1 = UUID.randomUUID();
+    var id2 = UUID.randomUUID();
+    var event =
+        new org.grit.daynomy.portfolio.domain.PortfolioNewsEvent(
+            "key",
+            "Acme",
+            org.grit.daynomy.portfolio.domain.PortfolioNewsEvent.Kind.EARNINGS,
+            null,
+            "identity",
+            "fact",
+            null);
+    when(extractor.version()).thenReturn("v1");
+    when(repository.claim(one.key(), "v1", NOW, 18)).thenReturn(Optional.of(id1));
+    when(repository.claim(two.key(), "v1", NOW, 18)).thenReturn(Optional.of(id2));
+    when(extractor.extract(eq(one), any()))
+        .thenThrow(new IllegalArgumentException("invalid quote"));
+    when(extractor.extract(eq(two), any())).thenReturn(List.of(event));
+    when(repository.complete(id2, two, "v1", List.of(event), NOW)).thenReturn(true);
+    assertThat(
+            service(true)
+                .processSources(
+                    List.of(one, two), System.nanoTime() + Duration.ofMinutes(1).toNanos()))
+        .containsExactly(event);
+    verify(repository).fail(id1, "EXTRACTION_FAILED", NOW);
+    verify(repository, never()).pending(anyString(), any(), anyInt());
+  }
+
   private PortfolioNewsEventService service(boolean enabled) {
     return new PortfolioNewsEventService(
         extractor, repository, settings, enabled, 6, 18, Clock.fixed(NOW, ZoneOffset.UTC));

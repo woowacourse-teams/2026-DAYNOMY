@@ -25,7 +25,8 @@ class PortfolioGroundedCacheTest {
   void identicalInputsReuseCacheButChangedPriceDoesNot() {
     var first = target(PortfolioAnalysisPriceContext.Status.UNAVAILABLE);
     var changed = target(PortfolioAnalysisPriceContext.Status.STALE_PRICE);
-    when(inputs.prepare(anyList())).thenReturn(List.of(first), List.of(first), List.of(changed));
+    when(inputs.prepareForAnalysis(anyList()))
+        .thenReturn(List.of(first), List.of(first), List.of(changed));
     var stored = new HashMap<String, PortfolioAssetAnalysis>();
     when(repository.findAllByAssetNameInAndAnalysisVersionAndModelAndExpiresAtAfter(
             anyList(), anyString(), anyString(), any()))
@@ -57,7 +58,7 @@ class PortfolioGroundedCacheTest {
   void newInputsDoNotWaitForAnOlderInFlightAnalysis() throws Exception {
     var first = target(PortfolioAnalysisPriceContext.Status.UNAVAILABLE);
     var next = target(PortfolioAnalysisPriceContext.Status.STALE_PRICE);
-    when(inputs.prepare(anyList())).thenReturn(List.of(first), List.of(next));
+    when(inputs.prepareForAnalysis(anyList())).thenReturn(List.of(first), List.of(next));
     var started = new CountDownLatch(1);
     var release = new CountDownLatch(1);
     when(ai.analyze(anyList()))

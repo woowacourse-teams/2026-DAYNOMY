@@ -54,6 +54,7 @@ class PortfolioNewsSearchClientTest {
     assertThat(client.search(target, date)).containsExactly("https://example.com/article");
     var request = server.takeRequest(1, TimeUnit.SECONDS);
     var body = mapper.readTree(request.getBody().readUtf8());
+    assertThat(body.path("instructions").asText()).contains("독립 언론의 취재 보도를 우선", "보조 근거");
     assertThat(body.path("max_tool_calls").asInt()).isEqualTo(2);
     assertThat(body.path("reasoning").path("effort").asText()).isEqualTo("none");
     assertThat(body.path("max_output_tokens").asInt()).isEqualTo(1200);

@@ -65,6 +65,72 @@ class PortfolioGroundedInputServiceTest {
     verifyNoInteractions(evidence, prices);
   }
 
+  @Test
+  void recoveryReloadsOnlySelectedAssetAndDoesNotRepeatForPreparedInputs() {
+    var recovery = mock(PortfolioEvidenceRecoveryService.class);
+    var service =
+        new PortfolioGroundedInputService(identities, evidence, prices, clock, true, recovery);
+    when(identities.assets())
+        .thenReturn(
+            List.of(
+                new PortfolioAssetIdentity(1L, "One", null, "ONE", "NASDAQ", List.of()),
+                new PortfolioAssetIdentity(2L, "Two", null, "TWO", "NASDAQ", List.of())));
+    var event =
+        new PortfolioNewsEvidence.Event(
+            "key",
+            "One",
+            PortfolioNewsEvent.Kind.EARNINGS,
+            null,
+            LocalDate.of(2026, 11, 26),
+            List.of());
+    var recovered = new PortfolioNewsEvidence.Group(List.of(event), false, false);
+    when(evidence.select(List.of(1L, 2L)))
+        .thenReturn(new PortfolioNewsEvidence(Map.of(1L, empty, 2L, empty), empty));
+    when(recovery.recover(anyList())).thenReturn(1L);
+    when(evidence.select(List.of(1L)))
+        .thenReturn(new PortfolioNewsEvidence(Map.of(1L, recovered), empty));
+    var targets = List.of(new PortfolioAnalysisTarget("One"), new PortfolioAnalysisTarget("Two"));
+    var result = service.prepareForAnalysis(targets);
+    assertThat(result.getFirst().context().direct()).isEqualTo(recovered);
+    assertThat(result.get(1).context().direct()).isEqualTo(empty);
+    assertThat(service.prepareForAnalysis(result)).isSameAs(result);
+    verify(recovery).recover(anyList());
+    verify(prices).lookupResolved(anyMap());
+  }
+
+  @Test
+  void cacheOnlyLookupDoesNotRecoverAndRecoveryReadFailureDoesNotEraseOtherAssets() {
+    var recovery = mock(PortfolioEvidenceRecoveryService.class);
+    var service =
+        new PortfolioGroundedInputService(identities, evidence, prices, clock, true, recovery);
+    when(identities.assets())
+        .thenReturn(
+            List.of(
+                new PortfolioAssetIdentity(1L, "One", null, "ONE", "NASDAQ", List.of()),
+                new PortfolioAssetIdentity(2L, "Two", null, "TWO", "NASDAQ", List.of())));
+    var event =
+        new PortfolioNewsEvidence.Event(
+            "key",
+            "Two",
+            PortfolioNewsEvent.Kind.EARNINGS,
+            null,
+            LocalDate.of(2026, 11, 26),
+            List.of());
+    var verified = new PortfolioNewsEvidence.Group(List.of(event), false, false);
+    when(evidence.select(List.of(1L, 2L)))
+        .thenReturn(new PortfolioNewsEvidence(Map.of(1L, empty, 2L, verified), empty));
+    var targets = List.of(new PortfolioAnalysisTarget("One"), new PortfolioAnalysisTarget("Two"));
+    service.prepare(targets);
+    verifyNoInteractions(recovery);
+    when(recovery.recover(anyList())).thenReturn(1L);
+    when(evidence.select(List.of(1L)))
+        .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("private error"));
+    var result = service.prepareForAnalysis(targets);
+    assertThat(result.getFirst().context().direct().pendingSourceUpdates()).isTrue();
+    assertThat(result.getFirst().context().direct().events()).isEmpty();
+    assertThat(result.get(1).context().direct()).isEqualTo(verified);
+  }
+
   private PortfolioGroundedInputService service(boolean enabled) {
     return new PortfolioGroundedInputService(identities, evidence, prices, clock, enabled);
   }

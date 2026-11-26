@@ -7,6 +7,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.grit.daynomy.portfolio.ai.PortfolioAnalysisTarget;
 import org.grit.daynomy.portfolio.domain.*;
 import org.grit.daynomy.portfolio.repository.PortfolioAssetIdentityRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
@@ -19,18 +20,31 @@ public class PortfolioGroundedInputService {
   private final PortfolioAnalysisPriceService prices;
   private final Clock clock;
   private final boolean enabled;
+  private final PortfolioEvidenceRecoveryService recovery;
 
   public PortfolioGroundedInputService(
       PortfolioAssetIdentityRepository identities,
       PortfolioNewsEvidenceService evidence,
       PortfolioAnalysisPriceService prices,
       Clock clock,
-      @Value("${portfolio.analysis.grounded.enabled:false}") boolean enabled) {
+      boolean enabled) {
+    this(identities, evidence, prices, clock, enabled, null);
+  }
+
+  @Autowired
+  public PortfolioGroundedInputService(
+      PortfolioAssetIdentityRepository identities,
+      PortfolioNewsEvidenceService evidence,
+      PortfolioAnalysisPriceService prices,
+      Clock clock,
+      @Value("${portfolio.analysis.grounded.enabled:false}") boolean enabled,
+      PortfolioEvidenceRecoveryService recovery) {
     this.identities = identities;
     this.evidence = evidence;
     this.prices = prices;
     this.clock = clock;
     this.enabled = enabled;
+    this.recovery = recovery;
   }
 
   public List<PortfolioAnalysisTarget> prepare(List<PortfolioAnalysisTarget> targets) {
@@ -57,6 +71,42 @@ public class PortfolioGroundedInputService {
                               PortfolioAnalysisPriceContext.Status.LOOKUP_FAILED))))
           .toList();
     }
+  }
+
+  public List<PortfolioAnalysisTarget> prepareForAnalysis(List<PortfolioAnalysisTarget> targets) {
+    var prepared = prepare(targets);
+    if (!enabled || recovery == null || targets.stream().allMatch(t -> t.context() != null))
+      return prepared;
+    Long recovered = recovery.recover(prepared);
+    if (recovered == null) return prepared;
+    PortfolioNewsEvidence selected;
+    try {
+      selected = evidence.select(List.of(recovered));
+    } catch (DataAccessException failure) {
+      log.warn("보완된 분석 근거 조회 실패: assetId={}", recovered);
+      var unavailable = new PortfolioNewsEvidence.Group(List.of(), true, false);
+      selected = new PortfolioNewsEvidence(Map.of(recovered, unavailable), unavailable);
+    }
+    var refreshed = selected;
+    return prepared.stream()
+        .map(
+            target -> {
+              var old = target.context();
+              if (old == null || !recovered.equals(old.assetId())) return target;
+              return new PortfolioAnalysisTarget(
+                  target.assetName(),
+                  new PortfolioGroundedAnalysisInput(
+                      old.assetId(),
+                      old.identityStatus(),
+                      old.asOfDate(),
+                      refreshed
+                          .assets()
+                          .getOrDefault(
+                              recovered, new PortfolioNewsEvidence.Group(List.of(), false, false)),
+                      refreshed.macro(),
+                      old.price()));
+            })
+        .toList();
   }
 
   private List<PortfolioAnalysisTarget> read(List<PortfolioAnalysisTarget> targets) {

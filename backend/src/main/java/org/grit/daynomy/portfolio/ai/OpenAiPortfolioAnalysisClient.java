@@ -188,7 +188,7 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
         != targets.size()) {
       throw invalidResponse("DUPLICATE_TARGET");
     }
-    var prepared = groundedInputs == null ? targets : groundedInputs.prepare(targets);
+    var prepared = groundedInputs == null ? targets : groundedInputs.prepareForAnalysis(targets);
     return PortfolioAnalysisBatches.analyze(
         prepared,
         batch -> {

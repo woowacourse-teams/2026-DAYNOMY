@@ -3,11 +3,13 @@ package org.grit.daynomy.portfolio.service;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import org.grit.daynomy.common.exception.BusinessException;
 import org.grit.daynomy.portfolio.ai.PortfolioNewsEventExtractor;
 import org.grit.daynomy.portfolio.config.PortfolioNewsCollectionSettings;
+import org.grit.daynomy.portfolio.domain.PortfolioNewsCollection;
 import org.grit.daynomy.portfolio.domain.PortfolioNewsEvent;
 import org.grit.daynomy.portfolio.repository.PortfolioNewsEventRepository;
 import org.slf4j.MDC;
@@ -60,8 +62,15 @@ public class PortfolioNewsEventService {
     if (!enabled) return;
     long deadline = System.nanoTime() + settings.maxDuration().toNanos();
     repository.maintain(clock.instant(), clock.instant().minus(settings.retention()));
+    processSources(repository.pending(extractor.version(), clock.instant(), maxSources), deadline);
+  }
+
+  public List<PortfolioNewsEvent> processSources(
+      List<PortfolioNewsCollection.Source> sources, long deadline) {
+    if (!enabled) return List.of();
+    var completed = new ArrayList<PortfolioNewsEvent>();
     String version = extractor.version();
-    for (var source : repository.pending(version, clock.instant(), maxSources)) {
+    for (var source : sources.stream().limit(maxSources).toList()) {
       if (Thread.currentThread().isInterrupted()
           || deadline - System.nanoTime() < Duration.ofSeconds(30).toNanos()) break;
       var claim = repository.claim(source.key(), version, clock.instant(), dailyLimit);
@@ -86,6 +95,7 @@ public class PortfolioNewsEventService {
           continue;
         }
         boolean saved = repository.complete(claim.get(), source, version, events, clock.instant());
+        if (saved) completed.addAll(events);
         log.atInfo()
             .addKeyValue("event", "portfolio.news.events.completed")
             .addKeyValue("outcome", saved ? (events.isEmpty() ? "EMPTY" : "SUCCESS") : "DISCARDED")
@@ -96,5 +106,6 @@ public class PortfolioNewsEventService {
         else MDC.put("eventExtractionId", previous);
       }
     }
+    return List.copyOf(completed);
   }
 }

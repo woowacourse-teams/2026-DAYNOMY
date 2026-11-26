@@ -104,7 +104,7 @@ public class PortfolioAssetAnalysisService {
 
   // 외부 AI 호출 중 DB 트랜잭션을 유지하지 않는다.
   public PortfolioAnalysisResult analyze(List<PortfolioAnalysisTarget> requested) {
-    var targets = prepare(requested);
+    var targets = groundedInputs == null ? requested : groundedInputs.prepareForAnalysis(requested);
     var byName =
         targets.stream()
             .collect(java.util.stream.Collectors.toMap(PortfolioAnalysisTarget::assetName, t -> t));
