@@ -11,6 +11,7 @@ import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.grit.daynomy.portfolio.domain.PortfolioNewsCollection;
 import org.grit.daynomy.portfolio.domain.PortfolioNewsEvent;
+import org.grit.daynomy.portfolio.domain.PortfolioNewsEvidence;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -57,6 +58,69 @@ public class PortfolioNewsEventRepository {
                     rs.getString("body"),
                     rs.getBoolean("body_truncated"),
                     rs.getObject("published_on", LocalDate.class)))
+        .list();
+  }
+
+  /** 본문 전체 대신 검증된 인용과 날짜·변경 이력만 조회한다. */
+  public List<PortfolioNewsEvidence.Candidate> evidenceForAssets(
+      List<Long> assetIds, String version, Instant asOf) {
+    if (assetIds.isEmpty()) return List.of();
+    return jdbc.sql(
+            """
+      WITH observed_sources AS (
+        SELECT source_key,url,title,published_on,body_truncated,eligible_for_events,
+          CASE WHEN last_collected_at<=:asOf THEN last_collected_at ELSE first_collected_at END AS last_seen
+        FROM portfolio_news_sources WHERE first_collected_at<=:asOf
+      )
+      SELECT e.event_key,e.subject,e.event_type,e.occurred_on,m.asset_id,
+        s.source_key,s.url,s.title,s.published_on,s.body_truncated,
+        v.fact_quote,v.correction_quote,v.change_kind,v.previous_source_key,v.observed_at,
+        EXISTS (SELECT 1 FROM observed_sources n WHERE n.url=s.url AND n.source_key<>s.source_key
+          AND n.last_seen>=s.last_seen) AS superseded,
+        EXISTS (SELECT 1 FROM observed_sources n WHERE n.url=s.url AND n.source_key<>s.source_key
+          AND n.last_seen>=s.last_seen
+          AND NOT EXISTS (SELECT 1 FROM observed_sources later WHERE later.url=n.url
+            AND later.last_seen>n.last_seen)
+          AND NOT EXISTS (SELECT 1 FROM portfolio_news_event_extractions done WHERE done.source_key=n.source_key
+            AND done.extraction_version=:version AND done.status IN ('SUCCESS','EMPTY') AND done.completed_at<=:asOf)
+        ) AS pending_update
+      FROM portfolio_news_events e
+      JOIN portfolio_event_asset_matches m ON m.event_key=e.event_key
+      JOIN portfolio_news_event_evidence v ON v.event_key=e.event_key
+      JOIN observed_sources s ON s.source_key=v.source_key
+      WHERE ((m.asset_id IN (:ids) AND m.match_kind IN ('NAME','ALIAS'))
+        OR (m.match_kind='MACRO' AND e.event_type='MACRO'))
+        AND s.eligible_for_events=true AND v.extraction_version=:version
+        AND e.created_at<=:asOf AND m.checked_at<=:asOf AND v.observed_at<=:asOf
+        AND EXISTS (SELECT 1 FROM portfolio_news_event_extractions done WHERE done.source_key=s.source_key
+          AND done.extraction_version=:version AND done.status='SUCCESS' AND done.completed_at<=:asOf)
+      ORDER BY e.event_key,s.source_key
+      """)
+        .param("ids", assetIds)
+        .param("version", version)
+        .param("asOf", Timestamp.from(asOf))
+        .query(
+            (rs, row) ->
+                new PortfolioNewsEvidence.Candidate(
+                    rs.getObject("asset_id", Long.class),
+                    rs.getString("event_key"),
+                    rs.getString("subject"),
+                    PortfolioNewsEvent.Kind.valueOf(rs.getString("event_type")),
+                    rs.getObject("occurred_on", LocalDate.class),
+                    new PortfolioNewsEvidence.Source(
+                        rs.getString("source_key"),
+                        rs.getString("url"),
+                        rs.getString("title"),
+                        rs.getObject("published_on", LocalDate.class),
+                        rs.getString("fact_quote"),
+                        rs.getString("correction_quote"),
+                        PortfolioNewsEvent.Change.valueOf(rs.getString("change_kind")),
+                        rs.getString("previous_source_key"),
+                        rs.getTimestamp("observed_at").toInstant(),
+                        rs.getBoolean("body_truncated"),
+                        null),
+                    rs.getBoolean("superseded"),
+                    rs.getBoolean("pending_update")))
         .list();
   }
 
