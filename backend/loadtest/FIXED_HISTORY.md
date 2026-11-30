@@ -70,7 +70,8 @@ JFR 할당 샘플의 weight는 추정치다. 정확한 피크 메모리나 전�
 이는 결과를 전송 형식으로 바꾸는 비용이며 네트워크 전송은 포함하지 않는다.
 근거: [PostgreSQL18 EXPLAIN](https://www.postgresql.org/docs/18/sql-explain.html).
 
-할당 프로파일도 시작 직후600건을 워밍업으로 버린 뒤 다음600건만 해석한다.
+할당 프로파일은 새 JVM의 초기화가 높은 동시 부하와 겹치지 않도록 시작 직후600건을5 RPS로 워밍업한다.
+워밍업을 버린 뒤 다음600건을20 RPS로 수집하여 해석한다. 두 구간 모두 지연 비교 행렬과 분리한다.
 `results.json`의 `profile-h500` 시작/종료 시각을 `{"start":"...","end":"..."}`로 저장해
 `summarize-history-jfr.py ... --window WINDOW_FILE`로 구간을 제한한다.
 로컬의 선택형 `HISTORY_LOCAL_JFR=true`는 조회250회 워밍업 후250회 구간을 별도 기록하며

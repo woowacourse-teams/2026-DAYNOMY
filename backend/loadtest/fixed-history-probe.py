@@ -485,7 +485,7 @@ class FixedHistoryProbe(module.Probe):
                     capture_output=True,text=True,timeout=15)
                 assert result.returncode==0 and 'Started recording' in result.stdout, 'JFR start failed (details withheld)'
                 started=True
-                self.case(20,True,'warmup-profile')
+                self.case(5,True,'warmup-profile')
                 self.case(20,True,f'profile-h{count}')
             finally:
                 if started:
