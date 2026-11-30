@@ -35,7 +35,7 @@ class PortfolioEvidenceRecoveryServiceTest {
   void onlyOneMissingAssetIsSearchedAndAtMostTwoSourcesAreExtracted() {
     when(identities.assets()).thenReturn(List.of(asset(1), asset(2)));
     var sources = List.of(source("one"), source("two"), source("three"));
-    when(collections.collect(any()))
+    when(collections.collect(any(), anyLong()))
         .thenReturn(
             new PortfolioNewsCollection(PortfolioNewsCollection.Status.SUCCESS, 3, sources, null));
     var matching = event("Acme1");
@@ -46,7 +46,7 @@ class PortfolioEvidenceRecoveryServiceTest {
                 .recover(List.of(target(1L, false, false), target(2L, false, false))))
         .isEqualTo(1L);
     var query = ArgumentCaptor.forClass(PortfolioNewsTarget.class);
-    verify(collections).collect(query.capture());
+    verify(collections).collect(query.capture(), anyLong());
     assertThat(query.getValue().key()).isEqualTo("asset:1");
     assertThat(query.getValue().query()).contains("Acme1", "주요 사건 및 정정");
     verify(events).processSources(eq(sources.subList(0, 2)), anyLong());
@@ -68,7 +68,7 @@ class PortfolioEvidenceRecoveryServiceTest {
   @Test
   void pendingRevisionIsEligibleEvenWithAnotherVerifiedEventAndFailureDoesNotEscape() {
     when(identities.assets()).thenReturn(List.of(asset(1)));
-    when(collections.collect(any()))
+    when(collections.collect(any(), anyLong()))
         .thenThrow(new IllegalStateException("private-provider-response"));
     assertThat(service(true, true).recover(List.of(target(1L, true, true)))).isEqualTo(1L);
     verifyNoInteractions(events);

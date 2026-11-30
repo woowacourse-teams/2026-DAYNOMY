@@ -3,8 +3,11 @@ package org.grit.daynomy.portfolio.service;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.grit.daynomy.portfolio.ai.PortfolioAnalysisDocumentClient;
 import org.grit.daynomy.portfolio.ai.PortfolioNewsSearchClient;
@@ -13,6 +16,7 @@ import org.grit.daynomy.portfolio.domain.PortfolioNewsCollection;
 import org.grit.daynomy.portfolio.domain.PortfolioNewsTarget;
 import org.grit.daynomy.portfolio.repository.PortfolioNewsCollectionRepository;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 
 @Slf4j
@@ -54,18 +58,23 @@ public class PortfolioNewsCollectionService {
     for (var target : repository.targets(settings.maxTargets())) {
       if (Thread.currentThread().isInterrupted()
           || deadline - System.nanoTime() < TARGET_BUDGET.toNanos()) break;
-      collect(target);
+      collect(target, deadline);
     }
   }
 
   public PortfolioNewsCollection collect(PortfolioNewsTarget target) {
+    return collect(target, System.nanoTime() + settings.maxDuration().toNanos());
+  }
+
+  public PortfolioNewsCollection collect(PortfolioNewsTarget target, long deadline) {
+    if (!hasTime(deadline)) return PortfolioNewsCollection.failed("COLLECTION_TIME_EXHAUSTED");
     var claim = repository.claim(target.key(), clock.instant(), settings.dailyLimit());
     if (claim.isEmpty()) return PortfolioNewsCollection.failed("COLLECTION_NOT_RESERVED");
     long started = System.nanoTime();
     PortfolioNewsCollection result;
+    List<String> urls = List.of();
     try {
-      var urls =
-          search.search(target, clock.instant().atZone(ZoneId.of("Asia/Seoul")).toLocalDate());
+      urls = search.search(target, clock.instant().atZone(ZoneId.of("Asia/Seoul")).toLocalDate());
       result =
           PortfolioNewsCollection.collected(
               urls, urls.isEmpty() ? Map.of() : documents.fetchAll(urls));
@@ -73,16 +82,67 @@ public class PortfolioNewsCollectionService {
       // 예외 본문·요청·원문은 기록하지 않는다. 중단도 뉴스 없음으로 처리하지 않는다.
       result = PortfolioNewsCollection.failed("COLLECTION_FAILED");
     }
-    repository.complete(claim.get(), result, clock.instant());
+    complete(claim.get(), result, started);
+    var readable = result.sources().stream().map(PortfolioNewsCollection.Source::url).toList();
+    var unavailable = urls.stream().filter(url -> !readable.contains(url)).toList();
+    if (unavailable.isEmpty() || !hasTime(deadline)) return result;
+    try {
+      var replacementClaim =
+          repository.claim("recovery:" + target.key(), clock.instant(), settings.dailyLimit());
+      if (replacementClaim.isEmpty()) return result;
+      long recoveryStarted = System.nanoTime();
+      PortfolioNewsCollection replacement;
+      try {
+        var alternatives =
+            search
+                .searchAlternative(
+                    target,
+                    clock.instant().atZone(ZoneId.of("Asia/Seoul")).toLocalDate(),
+                    unavailable,
+                    urls)
+                .stream()
+                .limit(3 - result.sources().size())
+                .toList();
+        replacement =
+            PortfolioNewsCollection.collected(
+                alternatives, alternatives.isEmpty() ? Map.of() : documents.fetchAll(alternatives));
+      } catch (RuntimeException failure) {
+        replacement = PortfolioNewsCollection.failed("RECOVERY_FAILED");
+      }
+      complete(replacementClaim.get(), replacement, recoveryStarted);
+      if (replacement.sources().isEmpty()) return result;
+      // 최초 실패 기록은 남기고, 복구된 원문을 기존 성공 원문과 함께 후속 검증에 전달한다.
+      return new PortfolioNewsCollection(
+          PortfolioNewsCollection.Status.PARTIAL,
+          result.candidateCount() + replacement.candidateCount(),
+          Stream.concat(result.sources().stream(), replacement.sources().stream())
+              .distinct()
+              .toList(),
+          "SOURCE_UNAVAILABLE");
+    } catch (DataAccessException failure) {
+      log.atWarn()
+          .addKeyValue("event", "portfolio.news.collection.recovery.failed")
+          .addKeyValue("errorType", failure.getClass().getSimpleName())
+          .log("추가 원문 복구 저장 실패, 최초 수집 결과 유지");
+      return result;
+    }
+  }
+
+  private boolean hasTime(long deadline) {
+    return !Thread.currentThread().isInterrupted()
+        && deadline - System.nanoTime() >= TARGET_BUDGET.toNanos();
+  }
+
+  private void complete(UUID runId, PortfolioNewsCollection result, long started) {
+    repository.complete(runId, result, clock.instant());
     log.atInfo()
         .addKeyValue("event", "portfolio.news.collection.completed")
-        .addKeyValue("runId", claim.get())
+        .addKeyValue("runId", runId)
         .addKeyValue("outcome", result.status().name())
         .addKeyValue("candidateCount", result.candidateCount())
         .addKeyValue("collectedCount", result.sources().size())
         .addKeyValue("failureReason", result.failureReason())
         .addKeyValue("durationMs", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
         .log("포트폴리오 뉴스 원문 수집 종료");
-    return result;
   }
 }

@@ -153,6 +153,103 @@ class PortfolioNewsSearchClientTest {
     assertThat(server.getRequestCount()).isEqualTo(1);
   }
 
+  @Test
+  void invalidCandidateDoesNotDiscardAnotherVerifiedArticle() throws Exception {
+    var valid = "https://press.example/news-story";
+    server.enqueue(
+        new MockResponse()
+            .setBody(
+                response(
+                    "completed",
+                    true,
+                    "completed",
+                    List.of(valid),
+                    mapper.writeValueAsString(
+                        Map.of("urls", List.of("https://invented.example/secret-story", valid))))));
+    assertThat(client.search(target, date)).containsExactly(valid);
+  }
+
+  @Test
+  void sameHostIncludingWwwCannotFillAllCandidateSlots() throws Exception {
+    var urls =
+        List.of(
+            "https://www.sec.gov/filing-one",
+            "https://sec.gov/filing-two",
+            "https://press.example/news-story");
+    server.enqueue(
+        new MockResponse()
+            .setBody(
+                response(
+                    "completed",
+                    true,
+                    "completed",
+                    urls,
+                    mapper.writeValueAsString(Map.of("urls", urls)))));
+    assertThat(client.search(target, date)).containsExactly(urls.get(0), urls.get(2));
+  }
+
+  @Test
+  void recoveryEnforcesFailedHostsAndAlreadyUsedUrlsEvenWhenModelIgnoresInstructions()
+      throws Exception {
+    var failed = "https://www.sec.gov/filing-one";
+    var used = "https://press.example/used-story";
+    var fresh = "https://other.example/fresh-story";
+    var urls = List.of("https://sub.sec.gov/filing-two", used, fresh);
+    server.enqueue(
+        new MockResponse()
+            .setBody(
+                response(
+                    "completed",
+                    true,
+                    "completed",
+                    urls,
+                    mapper.writeValueAsString(Map.of("urls", urls)))));
+    assertThat(client.searchAlternative(target, date, List.of(failed), List.of(failed, used)))
+        .containsExactly(fresh);
+    var body = mapper.readTree(server.takeRequest(1, TimeUnit.SECONDS).getBody().readUtf8());
+    var input = mapper.readTree(body.path("input").asText());
+    assertThat(input.path("excludedHosts").toString()).contains("sec.gov");
+    assertThat(input.path("excludedUrls").toString()).contains(used);
+    assertThat(input.path("from").asText()).isEqualTo("2026-11-23");
+  }
+
+  @Test
+  void validationLogsDistinguishMalformedJsonAndUnconsultedUrlsWithoutResponseBody()
+      throws Exception {
+    var logger =
+        (ch.qos.logback.classic.Logger)
+            org.slf4j.LoggerFactory.getLogger(PortfolioNewsSearchClient.class);
+    var logs =
+        new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+    logs.start();
+    logger.addAppender(logs);
+    try {
+      server.enqueue(new MockResponse().setBody("private-provider-response"));
+      assertThatThrownBy(() -> client.search(target, date)).isInstanceOf(BusinessException.class);
+      server.enqueue(
+          new MockResponse()
+              .setBody(
+                  response(
+                      "completed",
+                      true,
+                      "completed",
+                      List.of(),
+                      "{\"urls\":[\"https://example.com/private-query?token=secret\"]}")));
+      assertThatThrownBy(() -> client.search(target, date)).isInstanceOf(BusinessException.class);
+      var fields =
+          logs.list.stream()
+              .flatMap(e -> e.getKeyValuePairs().stream())
+              .map(Object::toString)
+              .toList();
+      assertThat(String.join(" ", fields))
+          .contains("INVALID_JSON", "UNCONSULTED_URL", "NO_USABLE_CANDIDATE")
+          .doesNotContain("private-provider-response", "private-query", "secret", "test-key");
+    } finally {
+      logger.detachAppender(logs);
+      logs.stop();
+    }
+  }
+
   private String response(
       String status, boolean searched, String searchStatus, List<String> urls, String output)
       throws Exception {

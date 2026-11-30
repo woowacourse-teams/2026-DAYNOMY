@@ -39,6 +39,17 @@ class PortfolioNewsCollectionRepositoryTest extends SharedDatabaseTest {
   @Autowired private TestEntityManager entityManager;
 
   @Test
+  void recoveryReservationSharesDailyBudgetAndHasItsOwnCooldown() {
+    var initial = repository.claim("asset:123", NOW, 2).orElseThrow();
+    repository.complete(initial, PortfolioNewsCollection.failed("SOURCE_UNAVAILABLE"), NOW);
+    assertThat(repository.claim("recovery:asset:123", NOW, 1)).isEmpty();
+    var recovery = repository.claim("recovery:asset:123", NOW, 2).orElseThrow();
+    repository.complete(recovery, PortfolioNewsCollection.failed("RECOVERY_FAILED"), NOW);
+    assertThat(repository.claim("asset:456", NOW, 2)).isEmpty();
+    assertThat(repository.claim("recovery:asset:123", NOW.plusSeconds(30), 18)).isEmpty();
+  }
+
+  @Test
   void heldAssetsAreSharedAndOlderTargetsGetTheirTurnAfterMacroTargets() {
     var asset =
         entityManager.persist(

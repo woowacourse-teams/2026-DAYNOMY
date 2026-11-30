@@ -39,6 +39,124 @@ class PortfolioNewsCollectionServiceTest {
   private final PortfolioNewsTarget second = new PortfolioNewsTarget("asset:1", "삼성전자");
 
   @Test
+  void failedSourcesTriggerOneSeparatelyReservedRecoveryAndPreserveReadableSources() {
+    UUID firstRun = UUID.randomUUID(), recoveryRun = UUID.randomUUID();
+    var good = "https://press.example/one";
+    var bad = "https://sec.gov/filing";
+    var alternative = "https://other.example/story";
+    when(repository.claim(second.key(), NOW, 18)).thenReturn(Optional.of(firstRun));
+    when(repository.claim("recovery:" + second.key(), NOW, 18))
+        .thenReturn(Optional.of(recoveryRun));
+    when(search.search(eq(second), any())).thenReturn(List.of(good, bad));
+    when(documents.fetchAll(List.of(good, bad)))
+        .thenReturn(
+            Map.of(
+                good,
+                Optional.of(
+                    new PortfolioAnalysisSourceDocument(
+                        "title", "body", LocalDate.of(2026, 11, 25)))));
+    when(search.searchAlternative(eq(second), any(), eq(List.of(bad)), eq(List.of(good, bad))))
+        .thenReturn(List.of(alternative));
+    when(documents.fetchAll(List.of(alternative)))
+        .thenReturn(
+            Map.of(
+                alternative,
+                Optional.of(
+                    new PortfolioAnalysisSourceDocument(
+                        "alternative", "body", LocalDate.of(2026, 11, 25)))));
+    var result = service.collect(second);
+    assertThat(result.sources())
+        .extracting(PortfolioNewsCollection.Source::url)
+        .containsExactly(good, alternative);
+    assertThat(result.status()).isEqualTo(PortfolioNewsCollection.Status.PARTIAL);
+    var order = inOrder(repository, search);
+    order.verify(repository).claim(second.key(), NOW, 18);
+    order.verify(search).search(eq(second), any());
+    order.verify(repository).complete(eq(firstRun), any(), eq(NOW));
+    order.verify(repository).claim("recovery:" + second.key(), NOW, 18);
+    order
+        .verify(search)
+        .searchAlternative(eq(second), any(), eq(List.of(bad)), eq(List.of(good, bad)));
+    order.verify(repository).complete(eq(recoveryRun), any(), eq(NOW));
+    verify(search, times(1)).searchAlternative(any(), any(), anyList(), anyList());
+  }
+
+  @Test
+  void failedRecoveryRetainsInitialSourceAndNeverStartsThirdSearch() {
+    UUID firstRun = UUID.randomUUID(), recoveryRun = UUID.randomUUID();
+    var good = "https://press.example/one";
+    var bad = "https://sec.gov/filing";
+    when(repository.claim(second.key(), NOW, 18)).thenReturn(Optional.of(firstRun));
+    when(repository.claim("recovery:" + second.key(), NOW, 18))
+        .thenReturn(Optional.of(recoveryRun));
+    when(search.search(eq(second), any())).thenReturn(List.of(good, bad));
+    when(documents.fetchAll(List.of(good, bad)))
+        .thenReturn(
+            Map.of(good, Optional.of(new PortfolioAnalysisSourceDocument("title", "body", null))));
+    when(search.searchAlternative(any(), any(), anyList(), anyList()))
+        .thenThrow(new IllegalStateException("private error"));
+    assertThat(service.collect(second).sources())
+        .extracting(PortfolioNewsCollection.Source::url)
+        .containsExactly(good);
+    verify(repository)
+        .complete(eq(recoveryRun), eq(PortfolioNewsCollection.failed("RECOVERY_FAILED")), eq(NOW));
+    verify(search, times(1)).searchAlternative(any(), any(), anyList(), anyList());
+  }
+
+  @Test
+  void optionalRecoveryDatabaseFailureDoesNotDiscardInitialReadableSource() {
+    var good = "https://press.example/one";
+    var bad = "https://sec.gov/filing";
+    when(repository.claim(second.key(), NOW, 18)).thenReturn(Optional.of(UUID.randomUUID()));
+    when(repository.claim("recovery:" + second.key(), NOW, 18))
+        .thenThrow(
+            new org.springframework.dao.DataAccessResourceFailureException("private db error"));
+    when(search.search(eq(second), any())).thenReturn(List.of(good, bad));
+    when(documents.fetchAll(List.of(good, bad)))
+        .thenReturn(
+            Map.of(good, Optional.of(new PortfolioAnalysisSourceDocument("title", "body", null))));
+    assertThat(service.collect(second).sources())
+        .extracting(PortfolioNewsCollection.Source::url)
+        .containsExactly(good);
+    verify(search, never()).searchAlternative(any(), any(), anyList(), anyList());
+  }
+
+  @Test
+  void noRecoveryReservationMeansNoAdditionalSearch() {
+    when(repository.claim(second.key(), NOW, 18)).thenReturn(Optional.of(UUID.randomUUID()));
+    when(repository.claim("recovery:" + second.key(), NOW, 18)).thenReturn(Optional.empty());
+    when(search.search(eq(second), any())).thenReturn(List.of("https://sec.gov/filing"));
+    assertThat(service.collect(second).status()).isEqualTo(PortfolioNewsCollection.Status.FAILED);
+    verify(search, never()).searchAlternative(any(), any(), anyList(), anyList());
+  }
+
+  @Test
+  void expiredDeadlineDoesNotReserveBudgetOrCallSearch() {
+    assertThat(service.collect(second, System.nanoTime()).failureReason())
+        .isEqualTo("COLLECTION_TIME_EXHAUSTED");
+    verifyNoInteractions(search, documents, repository);
+  }
+
+  @Test
+  void interruptionAfterInitialFetchPreventsRecoveryReservation() {
+    when(repository.claim(second.key(), NOW, 18)).thenReturn(Optional.of(UUID.randomUUID()));
+    when(search.search(eq(second), any())).thenReturn(List.of("https://sec.gov/filing"));
+    when(documents.fetchAll(anyList()))
+        .thenAnswer(
+            call -> {
+              Thread.currentThread().interrupt();
+              return Map.of();
+            });
+    try {
+      service.collect(second);
+      verify(repository, never()).claim(eq("recovery:" + second.key()), any(), anyInt());
+      verify(search, never()).searchAlternative(any(), any(), anyList(), anyList());
+    } finally {
+      Thread.interrupted();
+    }
+  }
+
+  @Test
   void targetedRecoveryHonorsReservationAndReturnsReadableSourcesOnly() {
     when(repository.claim(second.key(), NOW, 18)).thenReturn(Optional.empty());
     assertThat(service.collect(second).failureReason()).isEqualTo("COLLECTION_NOT_RESERVED");

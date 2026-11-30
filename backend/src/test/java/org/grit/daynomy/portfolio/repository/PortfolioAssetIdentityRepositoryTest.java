@@ -131,6 +131,31 @@ class PortfolioAssetIdentityRepositoryTest extends SharedDatabaseTest {
   }
 
   @Test
+  void recoveredSourceRetainsAssetCandidateProvenanceWithoutAutoMatchingIt() {
+    var asset = asset("NVIDIA Corporation", "NVDA");
+    hold(asset);
+    em.flush();
+    var result = source("https://press.example/recovered-event");
+    var run = collections.claim("recovery:asset:" + asset.getId(), NOW, 18).orElseThrow();
+    collections.complete(run, result, NOW);
+    var source = result.sources().getFirst();
+    var extraction = events.claim(source.key(), "v1", NOW, 18).orElseThrow();
+    var event =
+        new PortfolioNewsEvent(
+            "recovered-event",
+            "Unverified alias",
+            PortfolioNewsEvent.Kind.EARNINGS,
+            null,
+            "identity",
+            "fact",
+            null);
+    events.complete(extraction, source, "v1", List.of(event), NOW);
+    assertThat(identities.candidates(event.key())).containsExactly(asset.getId());
+    assertThat(PortfolioAssetIdentity.match(event.subject(), identities.assets()).assetId())
+        .isNull();
+  }
+
+  @Test
   void linksByIdButSearchProvenanceOnlySuppliesCandidatesAndExpiredEventsCascade() {
     var asset = asset("NVIDIA Corporation", "NVDA");
     hold(asset);

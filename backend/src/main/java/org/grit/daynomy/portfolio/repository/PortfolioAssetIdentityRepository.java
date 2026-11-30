@@ -54,7 +54,7 @@ public class PortfolioAssetIdentityRepository {
             """
       SELECT DISTINCT a.id FROM portfolio_news_event_evidence v
       JOIN portfolio_news_collection_runs r ON jsonb_exists(r.source_keys,v.source_key)
-      JOIN assets a ON r.target_key='asset:' || a.id
+      JOIN assets a ON r.target_key IN ('asset:' || a.id, 'recovery:asset:' || a.id)
       WHERE v.event_key=:key AND a.listed=true AND a.category='STOCK'
         AND EXISTS (SELECT 1 FROM portfolio_holdings h WHERE h.asset_id=a.id AND h.quantity>0)
       ORDER BY a.id LIMIT 3
