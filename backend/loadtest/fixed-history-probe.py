@@ -504,8 +504,8 @@ class FixedHistoryProbe(module.Probe):
         for count in self.args.histories:
             self.seed(count)
             self.case(20,True,f"warmup-h{count}")
-            for repeat in range(self.args.repeats):
-                for rps in self.args.rps:
+            for rps in self.args.rps:
+                for repeat in range(self.args.repeats):
                     for keyed in ([False,True] if repeat%2==0 else [True,False]):
                         self.case(rps,keyed,f"h{count}-r{rps}-n{repeat}-{'key' if keyed else 'none'}")
         self.report["completed"] = True;self.save()
