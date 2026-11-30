@@ -217,6 +217,8 @@ class FixedHistoryProbe(module.Probe):
             "'queryId',queryid::text,'calls',calls,'execMs',total_exec_time,'rows',rows,"
             "'sharedHits',shared_blks_hit,'sharedReads',shared_blks_read,'walBytes',wal_bytes,"
             "'category',CASE WHEN query LIKE '%portfolio_transaction_requests%' THEN 'idempotency' "
+            "WHEN lower(query) LIKE 'select asset_id, change_type, quantity, average_purchase_price,%' "
+            "AND query LIKE '%portfolio_holding_histories%' THEN 'history_fetch' "
             "WHEN query LIKE '%portfolio_holding_histories%' AND query LIKE '%join assets%' THEN 'history_fetch' "
             "WHEN query LIKE '%portfolio_holding_histories%' THEN 'history_other' "
             "WHEN query LIKE '%portfolio_holdings%' THEN 'holdings' "
@@ -332,7 +334,8 @@ class FixedHistoryProbe(module.Probe):
         if not self.args.history_sql: return
         sql=Path(self.args.history_sql).read_text().strip()
         assert sql.startswith('select ') and sql.count('?')==1 and ';' not in sql
-        assert 'from portfolio_holding_histories' in sql and 'join assets' in sql
+        assert 'from portfolio_holding_histories' in sql
+        assert 'join assets' in sql or 'order by effective_date, created_at, id' in sql
         portfolio=int(self.query(f'SELECT min(id) FROM portfolios WHERE member_id IN ({self.ids()})'))
         results=[]
         for _ in range(5):
@@ -513,7 +516,7 @@ def main():
     parser.add_argument("--run",action="store_true")
     parser.add_argument("--expected-jar-sha",required=True)
     parser.add_argument("--profile-only",action="store_true")
-    parser.add_argument("--history-sql",help="Verified Hibernate SELECT with one parameter placeholder")
+    parser.add_argument("--history-sql",help="Verified ledger SELECT with one parameter placeholder")
     parser.add_argument("--env-file",required=True)
     parser.add_argument("--output",required=True)
     parser.add_argument("--base-url",default="https://dev.daynomy.com")

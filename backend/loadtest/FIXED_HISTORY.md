@@ -66,6 +66,7 @@ JFR 할당 샘플의 weight는 추정치다. 정확한 피크 메모리나 전�
 전후 누적 차이를 수집한다. 원문 SQL이나 실제 바인딩 값은 저장하지 않고 전역 통계도 초기화하지 않는다.
 이 값은 관련 테이블을 참조하는 SQL 집계이며 모든 프로토콜/트랜잭션 제어문의 수를 포함하지 않는다.
 개발 PostgreSQL18에서는 `EXPLAIN ... SERIALIZE TEXT`도 별도5회 수집한다.
+`--history-sql`에는 해당 버전에서 실제로 실행하는 조회를 지정한다. 엔티티 조회와 필요한 열만 읽는 조회를 혼용하지 않는다.
 워밍업 등록 후 복원 전에 H+1건을 읽는 실제 조건으로 실행하며,
 이는 결과를 전송 형식으로 바꾸는 비용이며 네트워크 전송은 포함하지 않는다.
 근거: [PostgreSQL18 EXPLAIN](https://www.postgresql.org/docs/18/sql-explain.html).
@@ -76,6 +77,8 @@ JFR 할당 샘플의 weight는 추정치다. 정확한 피크 메모리나 전�
 `summarize-history-jfr.py ... --window WINDOW_FILE`로 구간을 제한한다.
 로컬의 선택형 `HISTORY_LOCAL_JFR=true`는 조회250회 워밍업 후250회 구간을 별도 기록하며
 `build/history-jpa-window.json`에 동일 형식의 시각을 남긴다. 로컬 JFR을 개발 API 결과로 표기하지 않는다.
+JFR을 JSON으로 내보낼 때는 `jfr print --json --stack-depth 64`를 사용한다.
+기본5프레임 출력은 상위 호출자를 생략하므로 이력 조회·계산 경로의 할당 비중 분석에 사용하지 않는다.
 
 최신 개발 코드의 예약 작업도 확인한다. 리그·시세·메일 분석·지연 시세 정리 등17개 실행 플래그를 임시로 끄고,
 Spring Session JDBC의 매분 정리는 `SPRING_SESSION_JDBC_CLEANUP_CRON=-`로 중단한다.
