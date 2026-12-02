@@ -119,8 +119,8 @@ runner에는 사전 파일 배치가 없다. Actions가 권한 `0600` 임시 계
 
 ### GitHub Actions
 
-**k6 포트폴리오 부하 테스트** workflow에서 실행할 시나리오와 프로필을 선택한다.
-Run workflow의 브랜치에서 `feature/BE/#752`를 선택한다. 해당 브랜치를 먼저 push해야 한다.
+**k6 포트폴리오 API 부하 테스트** workflow에서 실행할 시나리오와 프로필을 선택한다.
+새 수동 workflow는 기본 브랜치 `main`에 파일이 반영된 뒤 Actions에 표시된다. 표시된 이후에는 Run workflow에서 측정 코드가 반영된 브랜치를 선택한다.
 development 환경이 `dev` 브랜치만 허용한다면 `dev`에 merge한 뒤 `dev`를 선택한다.
 기존 `DEV_BASE_URL`, `K6_PROMETHEUS_RW_SERVER_URL`과 위 `K6_ACCOUNTS_JSON_GZ_BASE64` Secret을 사용한다.
 기존 53명용 `PORTFOLIO_ACCOUNTS_JSON_GZ_BASE64` Secret은 변경하지 않는다.

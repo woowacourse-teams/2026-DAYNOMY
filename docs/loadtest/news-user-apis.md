@@ -59,7 +59,8 @@ LIMIT 1;
 
 ## GitHub Actions 실행
 
-`Actions → k6 소식 부하 테스트 → Run workflow`에서 브랜치, `scenario`, `profile`을 선택한다. 스크립트 경로, JSON 파라미터와 VUS는 직접 작성하지 않는다. 소식 화면에는 소식 전용 입력만 표시되며 실제 실행은 공용 k6 워크플로가 담당한다.
+일반 소식 API는 `Actions → k6 소식 부하 테스트 → Run workflow`에서 브랜치, `scenario`, `profile`을 선택한다. 콘텐츠 인기 랭킹은 `Actions → k6 콘텐츠 인기 랭킹 부하 테스트`에서 `period_days`를 함께 지정한다. 스크립트 경로, JSON 파라미터와 VUS는 직접 작성하지 않는다.
+새 수동 workflow는 기본 브랜치 `main`에 파일이 반영된 뒤 Actions에 표시된다.
 
 | 입력          | 선택 기준                                                                 |
 | ------------- | ------------------------------------------------------------------------- |
@@ -68,7 +69,6 @@ LIMIT 1;
 | `custom_rps`  | `0`이면 profile 사용, 1 이상이면 해당 RPS를 우선 적용                     |
 | `target`      | 뉴스·종목 ID 또는 `news-content-search`의 검색어                          |
 | `variant`     | `news-list`, `news-contents`의 `FIRST`, `MIDDLE`, `LAST`                  |
-| `period_days` | `news-content-rankings` 집계 기간(1~30일)                                 |
 | `run_label`   | 선택 입력. 비우면 GitHub 실행 ID로 자동 생성                              |
 
 `warmup-and-measure`는 같은 프로필로 워밍업과 본 측정을 순서대로 실행한다. 워밍업이 성능 기준만 초과해 k6 종료 코드 99를 반환해도 본 측정은 계속하지만, 설정·네트워크·스크립트 오류는 즉시 중단한다. 결과는 실행 요약 표와 `loadtest/result-*.json` artifact에서 확인한다.

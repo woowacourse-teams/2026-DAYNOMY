@@ -35,7 +35,8 @@ WHERE content_type = 'ASSET_CONTENT'
 
 ## GitHub Actions 실행
 
-`Actions → k6 사용자·쓰기 API 부하 테스트 → Run workflow`에서 다음 값을 선택한다.
+`Actions → k6 쓰기 API 부하 테스트 → Run workflow`에서 다음 값을 선택한다.
+새 수동 workflow는 기본 브랜치 `main`에 파일이 반영된 뒤 Actions에 표시된다.
 
 - `scenario`: `content-interaction-create`
 - `profile`: 한국어 설명이 표시된 부하 수준
