@@ -32,10 +32,10 @@ with patch.dict(os.environ, {
   return JSON.parse(result.stdout.trim().split('\n').at(-1));
 }
 
-for (const script of ['league-rankings-load.js', 'league-investor-details-load.js', 'content-search-load.js']) {
+for (const script of ['league-rankings-load.js', 'league-investor-details-load.js', 'news/content-search-load.js']) {
   test(`${script}: the original workflow runs the selected script once with its parameters`, () => {
     const params = { RPS: 100, VUS: 50 };
-    if (script === 'content-search-load.js') params.QUERY = '금리';
+    if (script === 'news/content-search-load.js') params.QUERY = '금리';
     const result = runWorkflow(script, [0], params);
     assert.equal(result.code, 0);
     assert.equal(result.calls.length, 1);

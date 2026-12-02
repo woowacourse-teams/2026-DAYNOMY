@@ -6,7 +6,7 @@ import vm from 'node:vm';
 const scripts = [
   'asset-contents-load.js',
   'content-rankings-load.js',
-  'news/news-feed-popular-load.js',
+  'news-feed-popular-load.js',
   'news-list-load.js',
   'news-detail-load.js',
   'people-load.js',
@@ -61,7 +61,7 @@ function responseBody(file, url, state) {
       hasNext: page < Math.ceil(state.count / 100),
     };
   }
-  if (file === 'news/news-feed-popular-load.js') {
+  if (file === 'news-feed-popular-load.js') {
     return {
       items: Array.from({ length: Math.min(4, state.count) }, (_, index) => ({
         kind: 'NEWS',
@@ -218,7 +218,7 @@ for (const file of scripts) {
   test(`${file}: preflight and one measured request validate the response`, () => {
     const script = loadScript(file);
     const data = script.setup();
-    if (file === 'news/news-feed-popular-load.js') {
+    if (file === 'news-feed-popular-load.js') {
       assert.deepEqual(
         script.calls.map(({ options }) => options.tags.phase),
         ['first_probe', 'repeat_probe'],
@@ -233,9 +233,9 @@ for (const file of scripts) {
     assert.equal(script.checks.at(-1), true);
     assert.deepEqual(
       script.trends,
-      file === 'news/news-feed-popular-load.js' ? [12, 12, 12] : [12],
+      file === 'news-feed-popular-load.js' ? [12, 12, 12] : [12],
     );
-    if (file === 'news/news-feed-popular-load.js') {
+    if (file === 'news-feed-popular-load.js') {
       assert.deepEqual(
         script.calls.slice(0, 2).map(({ options }) => options.tags.phase),
         ['first_probe', 'repeat_probe'],
@@ -253,7 +253,7 @@ for (const file of scripts) {
       { VUS: '100', MAX_VUS: '99' },
       { DURATION: '9s' },
       { RUN: '../private' },
-      ...(file === 'news/news-feed-popular-load.js'
+      ...(file === 'news-feed-popular-load.js'
         ? [{ CACHE_START: 'INVALID' }, { MIN_TOTAL_ELEMENTS: '0' }]
         : []),
     ]) {
@@ -319,7 +319,7 @@ test('endpoint-specific identifiers and minimums are required', () => {
 });
 
 test('popular news feed uses the fixed home trending request', () => {
-  const script = loadScript('news/news-feed-popular-load.js', {
+  const script = loadScript('news-feed-popular-load.js', {
     CACHE_START: 'COLD',
   });
   script.setup();
@@ -334,7 +334,7 @@ test('popular news feed uses the fixed home trending request', () => {
 });
 
 test('popular news feed summary separates first and repeat probes', () => {
-  const script = loadScript('news/news-feed-popular-load.js', {
+  const script = loadScript('news-feed-popular-load.js', {
     CACHE_START: 'COLD',
   });
   const report = script.handleSummary({
