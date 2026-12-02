@@ -59,8 +59,26 @@ export function buildPlan(input) {
   if (!scenario) throw new Error(`Unknown news load scenario: ${scenarioName}`);
 
   const profileName = String(input.profile || '').trim();
-  const profile = PROFILES[profileName];
+  const customRps = Number(input.customRps || 0);
+  if (
+    !Number.isSafeInteger(customRps) ||
+    customRps < 0 ||
+    customRps > 500
+  ) {
+    throw new Error('CUSTOM_RPS must be an integer from 0 to 500.');
+  }
+  const profile =
+    customRps > 0
+      ? {
+          RPS: customRps,
+          VUS: Math.max(1, Math.ceil(customRps * 0.75)),
+          MAX_VUS: customRps,
+          DURATION: '5m',
+        }
+      : PROFILES[profileName];
   if (!profile) throw new Error(`Unknown news load profile: ${profileName}`);
+  const resolvedProfileName =
+    customRps > 0 ? `custom-${customRps}` : profileName;
 
   const execution = (input.execution || '').trim();
   if (!['warmup-and-measure', 'measure-only'].includes(execution)) {
@@ -115,7 +133,7 @@ export function buildPlan(input) {
 
   return {
     scenario: scenarioName,
-    profile: profileName,
+    profile: resolvedProfileName,
     execution,
     script: scenario.script,
     runLabel,
@@ -194,6 +212,7 @@ function environmentInput(environment) {
   return {
     scenario: environment.NEWS_SCENARIO,
     profile: environment.NEWS_PROFILE,
+    customRps: environment.NEWS_CUSTOM_RPS,
     execution: environment.NEWS_EXECUTION,
     targetId: environment.NEWS_TARGET_ID,
     testCase: environment.NEWS_CASE,

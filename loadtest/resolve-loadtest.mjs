@@ -17,6 +17,23 @@ const PROFILES = {
 
 const NUMERIC_PROFILES = ['1', '10', '20', '50', '100', '200', '300', '500'];
 const COMMON_PROFILES = ['smoke', ...NUMERIC_PROFILES];
+const PROFILE_OPTIONS = [
+  ['smoke', '빠른 확인 (Smoke, 시나리오별 설정)'],
+  ['1', '1 RPS (초당 1건)'],
+  ['10', '10 RPS (초당 10건)'],
+  ['20', '20 RPS (초당 20건)'],
+  ['50', '50 RPS (초당 50건)'],
+  ['100', '100 RPS (초당 100건)'],
+  ['200', '200 RPS (초당 200건)'],
+  ['300', '300 RPS (초당 300건)'],
+  ['500', '500 RPS (초당 500건)'],
+];
+const PROFILE_ALIASES = new Map(
+  PROFILE_OPTIONS.flatMap(([profile, label]) => [
+    [profile, profile],
+    [label, profile],
+  ]),
+);
 
 function news(newsScenario) {
   return { adapter: 'news', newsScenario, profiles: COMMON_PROFILES };
@@ -171,6 +188,41 @@ function positiveInteger(value, name) {
   return number;
 }
 
+function loadProfile(definition, input) {
+  const selectedValue = clean(input.profile, 'PROFILE');
+  const selected = PROFILE_ALIASES.get(selectedValue);
+  if (!selected) throw new Error(`Unknown load profile: ${selectedValue}`);
+
+  const customRps = Number(input.customRps || 0);
+  if (!Number.isSafeInteger(customRps) || customRps < 0) {
+    throw new Error('CUSTOM_RPS must be 0 or a positive integer.');
+  }
+  if (customRps > 0) {
+    const maximum = Math.max(
+      ...definition.profiles
+        .map(Number)
+        .filter((value) => Number.isSafeInteger(value)),
+    );
+    if (customRps > maximum) {
+      throw new Error(
+        `${input.scenario} supports CUSTOM_RPS from 1 to ${maximum}.`,
+      );
+    }
+    return {
+      name: `custom-${customRps}`,
+      selected,
+      customRps,
+      values: { rps: customRps, duration: '5m' },
+    };
+  }
+
+  const values = PROFILES[selected];
+  if (!definition.profiles.includes(selected)) {
+    throw new Error(`${input.scenario} does not support profile ${selected}.`);
+  }
+  return { name: selected, selected, customRps: 0, values };
+}
+
 function runLabel(input) {
   const label = clean(
     input.runLabel || `gh-${input.runId || 'local'}-${input.runAttempt || '1'}`,
@@ -273,7 +325,8 @@ function newsEnvironment(definition, input, label) {
   const target = clean(input.target, 'TARGET');
   const newsInput = {
     scenario: definition.newsScenario,
-    profile: input.profile,
+    profile: input.selectedProfile,
+    customRps: input.customRps,
     execution: 'warmup-and-measure',
     targetId: ['news-detail', 'asset-contents'].includes(
       definition.newsScenario,
@@ -291,8 +344,10 @@ function newsEnvironment(definition, input, label) {
   return {
     LOAD_ADAPTER: 'news',
     LOAD_SCENARIO: input.scenario,
+    LOAD_PROFILE: input.profile,
     NEWS_SCENARIO: newsInput.scenario,
     NEWS_PROFILE: newsInput.profile,
+    NEWS_CUSTOM_RPS: newsInput.customRps,
     NEWS_EXECUTION: newsInput.execution,
     NEWS_TARGET_ID: newsInput.targetId,
     NEWS_CASE: newsInput.testCase,
@@ -306,13 +361,15 @@ export function resolveLoadtest(input) {
   const scenario = clean(input.scenario, 'SCENARIO');
   const definition = SCENARIOS[scenario];
   if (!definition) throw new Error(`Unknown load test scenario: ${scenario}`);
-  const profileName = clean(input.profile, 'PROFILE');
-  const profile = PROFILES[profileName];
-  if (!profile || !definition.profiles.includes(profileName)) {
-    throw new Error(`${scenario} does not support profile ${profileName}.`);
-  }
+  const profile = loadProfile(definition, { ...input, scenario });
   const label = runLabel(input);
-  const normalizedInput = { ...input, scenario, profile: profileName };
+  const normalizedInput = {
+    ...input,
+    scenario,
+    profile: profile.name,
+    selectedProfile: profile.selected,
+    customRps: profile.customRps,
+  };
   if (definition.write && input.confirmWrite !== true) {
     throw new Error(
       `${scenario} changes data; enable CONFIRM_WRITE to continue.`,
@@ -321,11 +378,11 @@ export function resolveLoadtest(input) {
   if (definition.adapter === 'news') {
     return newsEnvironment(definition, normalizedInput, label);
   }
-  const params = k6Params(definition, normalizedInput, profile, label);
+  const params = k6Params(definition, normalizedInput, profile.values, label);
   return {
     LOAD_ADAPTER: 'k6',
     LOAD_SCENARIO: scenario,
-    LOAD_PROFILE: profileName,
+    LOAD_PROFILE: profile.name,
     LOAD_WARMUP: definition.warmup === 'external' ? 'true' : 'false',
     LOAD_FIXTURE_KIND: definition.fixture || 'none',
     K6_SCRIPT: definition.script,
@@ -337,6 +394,7 @@ function environmentInput(environment) {
   return {
     scenario: environment.LOAD_SCENARIO,
     profile: environment.LOAD_PROFILE,
+    customRps: environment.LOAD_CUSTOM_RPS,
     target: environment.LOAD_TARGET,
     variant: environment.LOAD_VARIANT,
     periodDays: environment.LOAD_PERIOD_DAYS,
@@ -378,3 +436,6 @@ if (invokedPath === import.meta.url) {
 
 export const LOADTEST_SCENARIOS = Object.freeze(Object.keys(SCENARIOS));
 export const LOADTEST_PROFILES = Object.freeze(Object.keys(PROFILES));
+export const LOADTEST_PROFILE_OPTIONS = Object.freeze(
+  PROFILE_OPTIONS.map(([, label]) => label),
+);

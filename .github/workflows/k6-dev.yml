@@ -37,20 +37,25 @@ on:
           - portfolio-transactions-v1
           - portfolio-transactions-v2
       profile:
-        description: '요청률 프로필. 시나리오가 지원하지 않으면 실행 전에 중단'
+        description: '부하 수준. 실행 시간과 VU는 시나리오에 맞게 자동 설정'
         required: true
         type: choice
-        default: '100'
+        default: '100 RPS (초당 100건)'
         options:
-          - smoke
-          - '1'
-          - '10'
-          - '20'
-          - '50'
-          - '100'
-          - '200'
-          - '300'
-          - '500'
+          - '빠른 확인 (Smoke, 시나리오별 설정)'
+          - '1 RPS (초당 1건)'
+          - '10 RPS (초당 10건)'
+          - '20 RPS (초당 20건)'
+          - '50 RPS (초당 50건)'
+          - '100 RPS (초당 100건)'
+          - '200 RPS (초당 200건)'
+          - '300 RPS (초당 300건)'
+          - '500 RPS (초당 500건)'
+      custom_rps:
+        description: '직접 입력할 초당 요청 수. 0이면 위 부하 수준 사용'
+        required: false
+        type: number
+        default: 0
       target:
         description: '선택 시나리오의 ID, 공개 ID 또는 검색어'
         required: false
@@ -143,6 +148,7 @@ jobs:
         env:
           LOAD_SCENARIO: ${{ inputs.scenario }}
           LOAD_PROFILE: ${{ inputs.profile }}
+          LOAD_CUSTOM_RPS: ${{ inputs.custom_rps }}
           LOAD_TARGET: ${{ inputs.target }}
           LOAD_VARIANT: ${{ inputs.variant }}
           LOAD_PERIOD_DAYS: ${{ inputs.period_days }}
