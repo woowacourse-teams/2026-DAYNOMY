@@ -15,7 +15,8 @@
 `Actions → k6 development load test → Run workflow`에서 다음 값을 선택한다.
 
 - `scenario`: `feedback-create`
-- `profile`: 측정할 요청률
+- `profile`: 한국어 설명이 표시된 부하 수준
+- `custom_rps`: 목록에 없는 RPS를 직접 입력할 때만 지정, 기본값 `0`
 - `confirm_write`: 체크
 - `run_label`: 선택 입력
 

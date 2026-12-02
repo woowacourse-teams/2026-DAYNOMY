@@ -44,7 +44,8 @@
 `Actions → k6 development load test → Run workflow`에서 다음처럼 선택한다.
 
 - `scenario`: `news-contents`
-- `profile`: 측정할 요청률
+- `profile`: 한국어 설명이 표시된 부하 수준
+- `custom_rps`: 목록에 없는 RPS를 직접 입력할 때만 지정, 기본값 `0`
 - `variant`: `FIRST`, `MIDDLE`, `LAST` 중 측정할 위치
 
 나머지 입력은 기본값으로 둔다. 실행기는 프로필에 맞는 RPS, VUS, MAX_VUS와 측정 시간을 넣고 워밍업 후 본 측정을 이어서 실행한다.

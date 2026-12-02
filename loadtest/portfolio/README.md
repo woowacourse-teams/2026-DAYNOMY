@@ -124,7 +124,7 @@ Run workflow의 브랜치에서 `feature/BE/#752`를 선택한다. 해당 브랜
 development 환경이 `dev` 브랜치만 허용한다면 `dev`에 merge한 뒤 `dev`를 선택한다.
 기존 `DEV_BASE_URL`, `K6_PROMETHEUS_RW_SERVER_URL`과 위 `K6_ACCOUNTS_JSON_GZ_BASE64` Secret을 사용한다.
 기존 53명용 `PORTFOLIO_ACCOUNTS_JSON_GZ_BASE64` Secret은 변경하지 않는다.
-`scenario`에는 API에 맞춰 `portfolio-get`, `portfolio-calculate`, `portfolio-performance`, `portfolio-transaction-v2` 중 하나를 선택한다. `profile=100`은 100 RPS·5분 본 측정과 1분 내부 워밍업을 설정한다. 데이터를 변경하는 `portfolio-calculate`, `portfolio-transaction-v2`는 `confirm_write`를 체크한다.
+`scenario`에는 API에 맞춰 `portfolio-get`, `portfolio-calculate`, `portfolio-performance`, `portfolio-transaction-v2` 중 하나를 선택한다. `profile`의 `100 RPS (초당 100건)`은 100 RPS·5분 본 측정과 1분 내부 워밍업을 설정한다. 목록에 없는 값은 `custom_rps`에 입력하며 `0`이면 profile을 사용한다. 데이터를 변경하는 `portfolio-calculate`, `portfolio-transaction-v2`는 `confirm_write`를 체크한다.
 
 거래일이나 수익률 기간을 바꿀 때는 `trade_months_ago`, `performance_months`를 선택한다. `run_label`을 생략하면 Actions 실행 ID를 사용한다.
 
