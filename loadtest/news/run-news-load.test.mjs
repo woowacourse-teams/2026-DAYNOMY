@@ -114,7 +114,20 @@ test('scenario-specific inputs are mapped and validated', () => {
     /requires QUERY/,
   );
   assert.throws(
+    () =>
+      buildPlan({
+        ...defaults,
+        scenario: 'content-rankings',
+        periodDays: 0,
+      }),
+    /PERIOD_DAYS must be a positive integer/,
+  );
+  assert.throws(
     () => buildPlan({ ...defaults, runLabel: 'bad label' }),
+    /letters, numbers/,
+  );
+  assert.throws(
+    () => buildPlan({ ...defaults, runLabel: 'review.1' }),
     /letters, numbers/,
   );
   assert.throws(

@@ -112,6 +112,16 @@ test('news scenarios use the existing guided runner with mandatory warmup', () =
   });
   assert.equal(custom.LOAD_PROFILE, 'custom-150');
   assert.equal(custom.NEWS_CUSTOM_RPS, 150);
+
+  assert.throws(
+    () =>
+      resolveLoadtest({
+        ...input,
+        scenario: 'news-content-rankings',
+        periodDays: 0,
+      }),
+    /PERIOD_DAYS must be a positive integer/,
+  );
 });
 
 test('scenario-specific targets and fixtures are validated', () => {
@@ -214,5 +224,9 @@ test('unsupported scenario and profile combinations stop before k6', () => {
         confirmWrite: true,
       }),
     /does not support profile/,
+  );
+  assert.throws(
+    () => resolveLoadtest({ ...input, runLabel: 'review.1' }),
+    /RUN_LABEL contains unsupported characters/,
   );
 });
