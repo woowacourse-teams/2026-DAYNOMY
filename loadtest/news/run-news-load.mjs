@@ -5,7 +5,12 @@ import { pathToFileURL } from 'node:url';
 
 const PROFILES = {
   smoke: { RPS: 10, VUS: 10, MAX_VUS: 10, DURATION: '30s' },
+  1: { RPS: 1, VUS: 1, MAX_VUS: 1, DURATION: '5m' },
+  10: { RPS: 10, VUS: 8, MAX_VUS: 10, DURATION: '5m' },
+  20: { RPS: 20, VUS: 15, MAX_VUS: 20, DURATION: '5m' },
+  50: { RPS: 50, VUS: 38, MAX_VUS: 50, DURATION: '5m' },
   100: { RPS: 100, VUS: 75, MAX_VUS: 100, DURATION: '5m' },
+  200: { RPS: 200, VUS: 150, MAX_VUS: 200, DURATION: '5m' },
   300: { RPS: 300, VUS: 225, MAX_VUS: 300, DURATION: '5m' },
   500: { RPS: 500, VUS: 375, MAX_VUS: 500, DURATION: '5m' },
 };
