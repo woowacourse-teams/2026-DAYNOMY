@@ -11,7 +11,6 @@ const input = {
   profile: '100',
   variant: 'FIRST',
   periodDays: 7,
-  cacheStart: 'UNKNOWN',
   tradeMonthsAgo: 1,
   performanceMonths: 1,
   apiMode: 'fake',
@@ -56,13 +55,12 @@ test('news scenarios use the existing guided runner with mandatory warmup', () =
     ...input,
     scenario: 'news-popular-feed',
     profile: '300',
-    cacheStart: 'COLD',
   });
   assert.equal(resolved.LOAD_ADAPTER, 'news');
   assert.equal(resolved.NEWS_SCENARIO, 'popular-feed');
   assert.equal(resolved.NEWS_PROFILE, '300');
   assert.equal(resolved.NEWS_EXECUTION, 'warmup-and-measure');
-  assert.equal(resolved.NEWS_CACHE_START, 'COLD');
+  assert.equal(Object.hasOwn(resolved, 'NEWS_CACHE_START'), false);
 });
 
 test('scenario-specific targets and fixtures are validated', () => {

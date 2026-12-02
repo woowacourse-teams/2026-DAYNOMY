@@ -135,7 +135,6 @@ function loadScript(file, env = {}) {
       MAX_VUS: '100',
       DURATION: '5m',
       RUN: 'baseline-01',
-      CACHE_START: 'UNKNOWN',
       ...env,
     },
     exec: execution,
@@ -254,7 +253,7 @@ for (const file of scripts) {
       { DURATION: '9s' },
       { RUN: '../private' },
       ...(file === 'news-feed-popular-load.js'
-        ? [{ CACHE_START: 'INVALID' }, { MIN_TOTAL_ELEMENTS: '0' }]
+        ? [{ MIN_TOTAL_ELEMENTS: '0' }]
         : []),
     ]) {
       assert.throws(() => loadScript(file, env));
@@ -319,9 +318,7 @@ test('endpoint-specific identifiers and minimums are required', () => {
 });
 
 test('popular news feed uses the fixed home trending request', () => {
-  const script = loadScript('news-feed-popular-load.js', {
-    CACHE_START: 'COLD',
-  });
+  const script = loadScript('news-feed-popular-load.js');
   script.setup();
   for (const call of script.calls) {
     const url = new URL(call.url);
@@ -334,9 +331,7 @@ test('popular news feed uses the fixed home trending request', () => {
 });
 
 test('popular news feed summary separates first and repeat probes', () => {
-  const script = loadScript('news-feed-popular-load.js', {
-    CACHE_START: 'COLD',
-  });
+  const script = loadScript('news-feed-popular-load.js');
   const report = script.handleSummary({
     metrics: {
       'http_reqs{phase:target}': { values: { count: 30000 } },
@@ -351,13 +346,12 @@ test('popular news feed summary separates first and repeat probes', () => {
       dropped_iterations: { values: { count: 0 } },
     },
   });
-  assert.match(report.stdout, /cache start=COLD/);
   assert.match(report.stdout, /first=150ms, repeat=20ms, dataset=200/);
-  const filename = 'result-news-feed-popular-cold-100rps-baseline-01.json';
+  const filename = 'result-news-feed-popular-100rps-baseline-01.json';
   const result = JSON.parse(report[filename]);
-  assert.equal(result.cacheStart, 'COLD');
   assert.equal(result.datasetTotalElements, 200);
   assert.equal(result.probeLatency.first.avg, 150);
   assert.equal(result.probeLatency.repeat.avg, 20);
-  assert.match(result.cacheInterpretation, /externally cleared/);
+  assert.equal(Object.hasOwn(result, 'cacheStart'), false);
+  assert.equal(Object.hasOwn(result, 'cacheInterpretation'), false);
 });

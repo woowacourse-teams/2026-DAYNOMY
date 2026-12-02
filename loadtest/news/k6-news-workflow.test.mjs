@@ -34,6 +34,8 @@ test('the workflow exposes one scenario catalog and no execution mode or script 
     new Set(LOADTEST_PROFILES),
   );
   assert.doesNotMatch(workflow, /^      (mode|script|params|news_scenario):$/m);
+  assert.doesNotMatch(workflow, /^      cache_start:$/m);
+  assert.doesNotMatch(workflow, /LOAD_CACHE_START|NEWS_CACHE_START/);
 });
 
 test('the workflow resolves the selection before choosing an internal adapter', () => {

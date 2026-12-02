@@ -13,7 +13,6 @@ const defaults = {
   execution: 'warmup-and-measure',
   testCase: 'FIRST',
   periodDays: 7,
-  cacheStart: 'UNKNOWN',
   runId: '123',
   runAttempt: '2',
 };
@@ -43,7 +42,7 @@ test('supported scenarios and profiles are fixed', () => {
 });
 
 test('warmup and measurement use the same profile with distinct runs', () => {
-  const plan = buildPlan({ ...defaults, cacheStart: 'COLD' });
+  const plan = buildPlan(defaults);
   assert.equal(plan.script, 'news/news-feed-popular-load.js');
   assert.equal(plan.runLabel, 'gh-123-2');
   assert.deepEqual(
@@ -56,9 +55,8 @@ test('warmup and measurement use the same profile with distinct runs', () => {
     MAX_VUS: 100,
     DURATION: '5m',
     RUN: 'gh-123-2-warmup',
-    CACHE_START: 'COLD',
   });
-  assert.equal(plan.phases[1].params.CACHE_START, 'WARM');
+  assert.equal(plan.phases[1].params.RUN, 'gh-123-2-measure');
 });
 
 test('scenario-specific inputs are mapped and validated', () => {
@@ -98,10 +96,6 @@ test('scenario-specific inputs are mapped and validated', () => {
   assert.throws(
     () => buildPlan({ ...defaults, scenario: 'content-search' }),
     /requires QUERY/,
-  );
-  assert.throws(
-    () => buildPlan({ ...defaults, scenario: 'people', cacheStart: 'COLD' }),
-    /popular-feed/,
   );
   assert.throws(
     () => buildPlan({ ...defaults, runLabel: 'bad label' }),
