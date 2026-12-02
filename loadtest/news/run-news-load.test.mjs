@@ -29,7 +29,17 @@ test('supported scenarios and profiles are fixed', () => {
     'people',
     'content-search',
   ]);
-  assert.deepEqual(NEWS_LOAD_PROFILES, ['100', '300', '500', 'smoke'].sort());
+  assert.deepEqual(NEWS_LOAD_PROFILES, [
+    '1',
+    '10',
+    '20',
+    '50',
+    '100',
+    '200',
+    '300',
+    '500',
+    'smoke',
+  ]);
 });
 
 test('warmup and measurement use the same profile with distinct runs', () => {

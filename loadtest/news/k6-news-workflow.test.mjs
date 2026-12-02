@@ -1,66 +1,59 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { LOADTEST_PROFILES, LOADTEST_SCENARIOS } from '../resolve-loadtest.mjs';
 
 const workflow = readFileSync(
   new URL('../../.github/workflows/k6-dev.yml', import.meta.url),
   'utf8',
 );
 
-test('the unified workflow exposes custom and news modes', () => {
-  assert.match(workflow, /^name: k6 development load test$/m);
-  assert.match(workflow, /^      mode:$/m);
-  assert.match(
-    workflow,
-    /mode:\n        description: '실행 방식'\n        required: false\n        type: choice\n        default: custom-script/,
+function optionsBetween(start, end) {
+  const block = workflow.split(`      ${start}:`)[1].split(`      ${end}:`)[0];
+  return [...block.matchAll(/^          - ['"]?([^'"\n]+)['"]?$/gm)].map(
+    (match) => match[1],
   );
-  assert.match(workflow, /          - custom-script\n          - news/);
-  for (const input of [
-    'news_scenario:',
-    'news_profile:',
-    'news_execution:',
-    'news_target_id:',
-    'news_case:',
-    'news_query:',
-    'news_period_days:',
-    'news_cache_start:',
-    'news_run_label:',
-  ]) {
-    assert.match(workflow, new RegExp(`^      ${input}`, 'm'));
-  }
-  for (const value of [
-    'popular-feed',
-    'news-list',
-    'news-detail',
-    'news-contents',
-    'asset-contents',
-    'content-rankings',
-    'people',
-    'content-search',
-    'warmup-and-measure',
-    'measure-only',
-  ]) {
-    assert.match(workflow, new RegExp(`          - ${value}`));
-  }
+}
+
+test('the workflow exposes one scenario catalog and no execution mode or script path', () => {
+  assert.match(workflow, /^name: k6 development load test$/m);
+  assert.deepEqual(optionsBetween('scenario', 'profile'), LOADTEST_SCENARIOS);
+  assert.deepEqual(optionsBetween('profile', 'target'), [
+    'smoke',
+    '1',
+    '10',
+    '20',
+    '50',
+    '100',
+    '200',
+    '300',
+    '500',
+  ]);
+  assert.deepEqual(
+    new Set(optionsBetween('profile', 'target')),
+    new Set(LOADTEST_PROFILES),
+  );
+  assert.doesNotMatch(workflow, /^      (mode|script|params|news_scenario):$/m);
 });
 
-test('news workflow uses the validated runner and always publishes a summary', () => {
+test('the workflow resolves the selection before choosing an internal adapter', () => {
+  assert.match(workflow, /run: node loadtest\/resolve-loadtest\.mjs/);
+  assert.match(workflow, /if: env\.LOAD_ADAPTER == 'k6'/);
+  assert.match(workflow, /if: env\.LOAD_ADAPTER == 'news'/);
   assert.match(
     workflow,
-    /name: Run selected news load test\n        if: inputs\.mode == 'news'/,
+    /LOAD_CONFIRM_WRITE: \$\{\{ inputs\.confirm_write \}\}/,
   );
   assert.match(workflow, /run: node loadtest\/news\/run-news-load\.mjs/);
   assert.match(
     workflow,
-    /if: always\(\) && inputs\.mode == 'news'\n        run: node loadtest\/news\/summarize-news-results\.mjs loadtest/,
+    /if: always\(\) && startsWith\(inputs\.scenario, 'news-'\)/,
   );
+});
+
+test('the workflow keeps result artifacts and private fixture secrets', () => {
   assert.match(workflow, /loadtest\/result-\*\.json/);
-  assert.match(workflow, /if: inputs\.mode == 'custom-script'/);
-  assert.match(workflow, /K6_PARAMS_JSON: \$\{\{ inputs\.params \}\}/);
-  assert.equal(
-    existsSync(
-      new URL('../../.github/workflows/k6-news-dev.yml', import.meta.url),
-    ),
-    false,
-  );
+  assert.match(workflow, /backend\/loadtest\/result-\*\.json/);
+  assert.match(workflow, /K6_ACCOUNTS_JSON_GZ_BASE64/);
+  assert.match(workflow, /PORTFOLIO_ACCOUNTS_JSON_GZ_BASE64/);
 });
