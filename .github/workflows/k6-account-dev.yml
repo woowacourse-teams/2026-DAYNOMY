@@ -45,7 +45,7 @@ on:
         type: boolean
         default: false
       run_label:
-        description: '선택 입력. 비우면 GitHub 실행 ID 사용'
+        description: '선택 입력. 영문·숫자·_·-만 허용, 비우면 GitHub 실행 ID 사용'
         required: false
         type: string
 

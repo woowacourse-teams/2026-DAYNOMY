@@ -69,7 +69,7 @@ LIMIT 1;
 | `custom_rps`  | `0`이면 profile 사용, 1 이상이면 해당 RPS를 우선 적용                     |
 | `target`      | 뉴스·종목 ID 또는 `news-content-search`의 검색어                          |
 | `variant`     | `news-list`, `news-contents`의 `FIRST`, `MIDDLE`, `LAST`                  |
-| `run_label`   | 선택 입력. 비우면 GitHub 실행 ID로 자동 생성                              |
+| `run_label`   | 선택 입력. 영문·숫자·`_`·`-`만 허용, 비우면 GitHub 실행 ID로 자동 생성   |
 
 `warmup-and-measure`는 같은 프로필로 워밍업과 본 측정을 순서대로 실행한다. 워밍업이 성능 기준만 초과해 k6 종료 코드 99를 반환해도 본 측정은 계속하지만, 설정·네트워크·스크립트 오류는 즉시 중단한다. 결과는 실행 요약 표와 `loadtest/result-*.json` artifact에서 확인한다.
 
