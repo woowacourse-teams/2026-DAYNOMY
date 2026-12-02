@@ -45,9 +45,9 @@ function normalizedRunLabel(value, runId, runAttempt) {
   if (label.length > 64) {
     throw new Error('RUN_LABEL must not exceed 64 characters.');
   }
-  if (!/^[A-Za-z0-9._-]+$/.test(label)) {
+  if (!/^[A-Za-z0-9_-]+$/.test(label)) {
     throw new Error(
-      'RUN_LABEL may contain only letters, numbers, dot, underscore and hyphen.',
+      'RUN_LABEL may contain only letters, numbers, underscore and hyphen.',
     );
   }
   return label;
@@ -108,7 +108,7 @@ export function buildPlan(input) {
     throw new Error('CASE must be FIRST, MIDDLE or LAST.');
   }
 
-  const periodDays = positiveInteger(input.periodDays || 7, 'PERIOD_DAYS');
+  const periodDays = positiveInteger(input.periodDays ?? 7, 'PERIOD_DAYS');
   if (periodDays > 30) throw new Error('PERIOD_DAYS must not exceed 30.');
 
   const runLabel = normalizedRunLabel(

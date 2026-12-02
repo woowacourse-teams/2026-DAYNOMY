@@ -229,7 +229,7 @@ function runLabel(input) {
     'RUN_LABEL',
     64,
   );
-  if (!/^[A-Za-z0-9._-]+$/.test(label)) {
+  if (!/^[A-Za-z0-9_-]+$/.test(label)) {
     throw new Error('RUN_LABEL contains unsupported characters.');
   }
   return label;
@@ -335,7 +335,7 @@ function newsEnvironment(definition, input, label) {
       : '',
     testCase: input.variant || 'FIRST',
     query: definition.newsScenario === 'content-search' ? target : '',
-    periodDays: input.periodDays || 7,
+    periodDays: input.periodDays ?? 7,
     runLabel: label,
     runId: input.runId,
     runAttempt: input.runAttempt,
