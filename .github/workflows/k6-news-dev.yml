@@ -14,7 +14,6 @@ on:
           - news-detail
           - news-contents
           - news-asset-contents
-          - news-content-rankings
           - news-people
           - news-content-search
       profile:
@@ -50,11 +49,6 @@ on:
           - FIRST
           - MIDDLE
           - LAST
-      period_days:
-        description: '콘텐츠 인기 랭킹 집계 기간(1~30일)'
-        required: false
-        type: number
-        default: 7
       run_label:
         description: '선택 입력. 비우면 GitHub 실행 ID 사용'
         required: false
@@ -72,6 +66,5 @@ jobs:
       custom_rps: ${{ inputs.custom_rps }}
       target: ${{ inputs.target }}
       variant: ${{ inputs.variant }}
-      period_days: ${{ inputs.period_days }}
       run_label: ${{ inputs.run_label }}
     secrets: inherit

@@ -1,27 +1,21 @@
-name: k6 사용자·쓰기 API 부하 테스트
+name: k6 쓰기 API 부하 테스트
 
 on:
   workflow_dispatch:
     inputs:
       scenario:
-        description: '측정할 사용자 또는 쓰기 API'
+        description: '측정할 쓰기 API'
         required: true
         type: choice
-        default: member-get
+        default: feedback-create
         options:
-          - auth-google
-          - auth-refresh
-          - auth-logout
-          - member-get
-          - member-patch
-          - member-delete
           - feedback-create
           - content-interaction-create
       profile:
         description: '부하 수준. 실행 시간과 VU는 자동 설정'
         required: true
         type: choice
-        default: '100 RPS (초당 100건)'
+        default: '10 RPS (초당 10건)'
         options:
           - '빠른 확인 (Smoke, 시나리오별 설정)'
           - '1 RPS (초당 1건)'
@@ -38,15 +32,11 @@ on:
         type: number
         default: 0
       target:
-        description: '콘텐츠 반응 대상 ID. 다른 시나리오는 비움'
-        required: false
-        type: string
-      fixture_file:
-        description: '인증·회원 시나리오용 private runner 계정 파일 경로'
+        description: '콘텐츠 반응 대상 ID. feedback 시나리오는 비움'
         required: false
         type: string
       confirm_write:
-        description: '데이터 변경 시나리오 실행 동의'
+        description: '데이터 생성 동의. 체크하지 않으면 실행 전에 중단'
         required: true
         type: boolean
         default: false
@@ -66,7 +56,6 @@ jobs:
       profile: ${{ inputs.profile }}
       custom_rps: ${{ inputs.custom_rps }}
       target: ${{ inputs.target }}
-      fixture_file: ${{ inputs.fixture_file }}
       confirm_write: ${{ inputs.confirm_write }}
       run_label: ${{ inputs.run_label }}
     secrets: inherit
