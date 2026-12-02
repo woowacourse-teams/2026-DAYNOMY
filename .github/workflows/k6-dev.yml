@@ -1,18 +1,93 @@
-name: k6 development smoke test
+name: k6 development load test
 
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: '실행 방식'
+        required: false
+        type: choice
+        default: custom-script
+        options:
+          - custom-script
+          - news
       script:
-        description: "k6 script path (portfolio: loadtest/portfolio/api/*.js)"
-        required: true
+        description: 'custom-script 전용: k6 스크립트 경로'
+        required: false
         type: string
         default: loadtest/load-test.js
       params:
-        description: 'Portfolio example: {"RPS":100,"DURATION":"5m","WARMUP_DURATION":"1m"}'
-        required: true
+        description: 'custom-script 전용: k6 파라미터 JSON'
+        required: false
         type: string
         default: '{"CASE":"B1","API_MODE":"real","USERS":1,"RUN":"1"}'
+      news_scenario:
+        description: 'news 전용: 측정할 소식 API'
+        required: false
+        type: choice
+        default: popular-feed
+        options:
+          - popular-feed
+          - news-list
+          - news-detail
+          - news-contents
+          - asset-contents
+          - content-rankings
+          - people
+          - content-search
+      news_profile:
+        description: 'news 전용: 부하 프로필'
+        required: false
+        type: choice
+        default: '100'
+        options:
+          - smoke
+          - '100'
+          - '300'
+          - '500'
+      news_execution:
+        description: 'news 전용: 워밍업과 본 측정 실행 방식'
+        required: false
+        type: choice
+        default: warmup-and-measure
+        options:
+          - warmup-and-measure
+          - measure-only
+      news_target_id:
+        description: 'news 전용: NEWS_ID 또는 ASSET_ID'
+        required: false
+        type: string
+      news_case:
+        description: 'news 전용: 목록 페이지 위치'
+        required: false
+        type: choice
+        default: FIRST
+        options:
+          - FIRST
+          - MIDDLE
+          - LAST
+      news_query:
+        description: 'news 전용: 콘텐츠 검색어'
+        required: false
+        type: string
+      news_period_days:
+        description: 'news 전용: 인기 집계 기간(1~30일)'
+        required: false
+        type: number
+        default: 7
+      news_cache_start:
+        description: 'news 전용: 인기순 피드 시작 캐시 상태 선언'
+        required: false
+        type: choice
+        default: UNKNOWN
+        options:
+          - UNKNOWN
+          - COLD
+          - WARM
+      news_run_label:
+        description: 'news 전용: 비우면 GitHub 실행 ID 사용'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -33,10 +108,11 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v6
 
-      - name: Check k6 installation
-        run: k6 version
+      - name: Check runtime installation
+        run: node --version && k6 version
 
-      - name: Run k6 test
+      - name: Run custom k6 script
+        if: inputs.mode == 'custom-script'
         env:
           BASE_URL: ${{ vars.DEV_BASE_URL }}
           K6_PROMETHEUS_RW_SERVER_URL: ${{ vars.K6_PROMETHEUS_RW_SERVER_URL }}
@@ -192,7 +268,7 @@ jobs:
           PY
 
       - name: Summarize transaction results
-        if: always() && (inputs.script == 'backend/loadtest/transactions-v1.js' || inputs.script == 'backend/loadtest/transactions-v2.js')
+        if: always() && inputs.mode == 'custom-script' && (inputs.script == 'backend/loadtest/transactions-v1.js' || inputs.script == 'backend/loadtest/transactions-v2.js')
         run: |
           python3 - <<'PY'
           import glob
@@ -205,6 +281,28 @@ jobs:
                   output.write(f"| {report['version']} | {report.get('workload', 'sequential_accounts')} | {report['tradeDate']} | {report['rps']} | "
                                f"{report['successful']} / {report['expected']} | {report['latency'].get('p(95)', 'n/a')} | {report['outcome']} | {report.get('integrity', {}).get('status', 'n/a')} |\n")
           PY
+
+      - name: Run selected news load test
+        if: inputs.mode == 'news'
+        env:
+          BASE_URL: ${{ vars.DEV_BASE_URL }}
+          K6_PROMETHEUS_RW_SERVER_URL: ${{ vars.K6_PROMETHEUS_RW_SERVER_URL }}
+          K6_PROMETHEUS_RW_TREND_STATS: p(90),p(95),p(99),avg,min,max
+          K6_PROMETHEUS_RW_LABELS: environment=dev,service=k6
+          NEWS_SCENARIO: ${{ inputs.news_scenario }}
+          NEWS_PROFILE: ${{ inputs.news_profile }}
+          NEWS_EXECUTION: ${{ inputs.news_execution }}
+          NEWS_TARGET_ID: ${{ inputs.news_target_id }}
+          NEWS_CASE: ${{ inputs.news_case }}
+          NEWS_QUERY: ${{ inputs.news_query }}
+          NEWS_PERIOD_DAYS: ${{ inputs.news_period_days }}
+          NEWS_CACHE_START: ${{ inputs.news_cache_start }}
+          NEWS_RUN_LABEL: ${{ inputs.news_run_label }}
+        run: node loadtest/news/run-news-load.mjs
+
+      - name: Summarize news load results
+        if: always() && inputs.mode == 'news'
+        run: node loadtest/news/summarize-news-results.mjs loadtest
 
       - name: Upload load test results
         if: always()
