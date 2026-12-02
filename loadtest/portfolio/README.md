@@ -119,7 +119,7 @@ runner에는 사전 파일 배치가 없다. Actions가 권한 `0600` 임시 계
 
 ### GitHub Actions
 
-기존 **k6 development smoke test** workflow를 사용한다.
+**k6 development load test** workflow에서 `mode=custom-script`를 사용한다.
 Run workflow의 브랜치에서 `feature/BE/#752`를 선택한다. 해당 브랜치를 먼저 push해야 한다.
 development 환경이 `dev` 브랜치만 허용한다면 `dev`에 merge한 뒤 `dev`를 선택한다.
 기존 `DEV_BASE_URL`, `K6_PROMETHEUS_RW_SERVER_URL`과 위 `K6_ACCOUNTS_JSON_GZ_BASE64` Secret을 사용한다.

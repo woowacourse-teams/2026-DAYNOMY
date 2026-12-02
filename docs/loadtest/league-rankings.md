@@ -14,7 +14,7 @@
 
 ## GitHub Actions
 
-**k6 development smoke test**에서 스크립트가 반영된 브랜치를 선택한다. `DEV_BASE_URL`과 Prometheus 설정은 기존 값을 사용한다.
+**k6 development load test**에서 스크립트가 반영된 브랜치와 `mode=custom-script`를 선택한다. `DEV_BASE_URL`과 Prometheus 설정은 기존 값을 사용한다.
 
 Actions를 **같은 script·params로 직접 두 번 실행**한다. 첫 실행 5분은 워밍업으로 제외하고 두 번째 실행 5분만 본 측정으로 사용한다. 워밍업의 성능 기준 초과가 Actions 실패로 표시돼도 본 측정 결과에는 합산하지 않는다. 사전 검증·실행 오류는 해결한 뒤 다시 시작한다.
 

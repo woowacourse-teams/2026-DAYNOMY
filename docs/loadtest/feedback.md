@@ -12,7 +12,7 @@
 
 ## GitHub Actions 실행
 
-`Actions → k6 development smoke test → Run workflow`에서 다음 값을 입력한다.
+`Actions → k6 development load test → Run workflow`에서 `mode=custom-script`를 선택하고 다음 값을 입력한다.
 
 script:
 

@@ -41,12 +41,13 @@
 
 ## GitHub Actions 실행
 
-`Actions → k6 news development load test → Run workflow`에서 다음처럼 선택한다.
+`Actions → k6 development load test → Run workflow`에서 다음처럼 선택한다.
 
-- `scenario`: `news-contents`
-- `profile`: `100`, `300`, `500` 중 측정할 값
-- `execution`: `warmup-and-measure`
-- `case`: `FIRST`, `MIDDLE`, `LAST` 중 측정할 위치
+- `mode`: `news`
+- `news_scenario`: `news-contents`
+- `news_profile`: `100`, `300`, `500` 중 측정할 값
+- `news_execution`: `warmup-and-measure`
+- `news_case`: `FIRST`, `MIDDLE`, `LAST` 중 측정할 위치
 
 나머지 시나리오 전용 입력은 기본값으로 둔다. 실행기는 프로필에 맞는 RPS, VUS, MAX_VUS와 5분 측정 시간을 넣고 워밍업 후 본 측정을 이어서 실행한다.
 
