@@ -19,14 +19,14 @@
 
 ## 대상과 스크립트
 
-| API                                  | script                              | 필수·주요 입력                 |
-| ------------------------------------ | ----------------------------------- | ------------------------------ |
-| `GET /api/contents`                  | `loadtest/news-contents-load.js`    | `CASE=FIRST\|MIDDLE\|LAST`     |
-| `GET /api/assets/{assetId}/contents` | `loadtest/asset-contents-load.js`   | `ASSET_ID`, 기본 최소 500건    |
-| `GET /api/content-rankings`          | `loadtest/content-rankings-load.js` | `PERIOD_DAYS=7`, 기본 최소 1건 |
-| `GET /api/news`                      | `loadtest/news-list-load.js`        | `CASE=FIRST\|MIDDLE\|LAST`     |
-| `GET /api/news/{id}`                 | `loadtest/news-detail-load.js`      | 발행된 `NEWS_ID`               |
-| `GET /api/people`                    | `loadtest/people-load.js`           | 기본 최소 1명                  |
+| API                                  | script                                   | 필수·주요 입력                 |
+| ------------------------------------ | ---------------------------------------- | ------------------------------ |
+| `GET /api/contents`                  | `loadtest/news/news-contents-load.js`    | `CASE=FIRST\|MIDDLE\|LAST`     |
+| `GET /api/assets/{assetId}/contents` | `loadtest/news/asset-contents-load.js`   | `ASSET_ID`, 기본 최소 500건    |
+| `GET /api/content-rankings`          | `loadtest/news/content-rankings-load.js` | `PERIOD_DAYS=7`, 기본 최소 1건 |
+| `GET /api/news`                      | `loadtest/news/news-list-load.js`        | `CASE=FIRST\|MIDDLE\|LAST`     |
+| `GET /api/news/{id}`                 | `loadtest/news/news-detail-load.js`      | 발행된 `NEWS_ID`               |
+| `GET /api/people`                    | `loadtest/news/people-load.js`           | 기본 최소 1명                  |
 
 목록 API의 `MIDDLE`, `LAST`는 첫 페이지 preflight의 `totalPages`를 기준으로 실제 페이지를 계산한다. 데이터가 부족하거나 응답 계약이 다르면 본 측정을 시작하지 않는다.
 
@@ -131,7 +131,7 @@ LIMIT 1;
 
 ```bash
 node --test \
-  loadtest/news-load.test.mjs \
-  loadtest/news-user-api-load.test.mjs \
+  loadtest/news/news-load.test.mjs \
+  loadtest/news/news-user-api-load.test.mjs \
   loadtest/k6-dev-workflow.test.mjs
 ```

@@ -18,11 +18,11 @@
 
 Actions를 **같은 script·params로 직접 두 번 실행**한다. 첫 실행 5분은 워밍업으로 제외하고 두 번째 실행 5분만 본 측정으로 사용한다. 워밍업의 성능 기준 초과가 Actions 실패로 표시돼도 본 측정 결과에는 합산하지 않는다. 사전 검증·실행 오류는 해결한 뒤 다시 시작한다.
 
-| 대상 | script | params |
-| --- | --- | --- |
-| 순위 | `loadtest/league-rankings-load.js` | `{"RPS":100,"VUS":50}` |
+| 대상             | script                                     | params                                         |
+| ---------------- | ------------------------------------------ | ---------------------------------------------- |
+| 순위             | `loadtest/league-rankings-load.js`         | `{"RPS":100,"VUS":50}`                         |
 | 공개 투자자 상세 | `loadtest/league-investor-details-load.js` | `{"PUBLIC_ID":"<공개 ID>","RPS":100,"VUS":50}` |
-| 콘텐츠 검색 | `loadtest/content-search-load.js` | `{"QUERY":"금리","RPS":100,"VUS":50}` |
+| 콘텐츠 검색      | `loadtest/news/content-search-load.js`     | `{"QUERY":"금리","RPS":100,"VUS":50}`          |
 
 팔로잉 요약용 인증 파일은 Actions에서 자동 생성하지 않는다. 파일을 준비한 로컬·러너에서 아래 명령으로 실행한다.
 
@@ -41,7 +41,7 @@ k6 run -e BASE_URL=https://dev.example.invalid -e PUBLIC_ID=replace-with-public-
 
 # 콘텐츠 검색: 결과가 있는 검색어로 변경
 k6 run -e BASE_URL=https://dev.example.invalid -e QUERY=금리 \
-  -e RPS=100 -e VUS=50 loadtest/content-search-load.js
+  -e RPS=100 -e VUS=50 loadtest/news/content-search-load.js
 
 # 팔로잉 요약
 k6 run -e BASE_URL=https://dev.example.invalid \

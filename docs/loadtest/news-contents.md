@@ -41,7 +41,7 @@
 
 ## GitHub Actions 실행
 
-`k6 development smoke test`에서 script로 `loadtest/news-contents-load.js`를 선택한다.
+`k6 development smoke test`에서 script로 `loadtest/news/news-contents-load.js`를 선택한다.
 
 100 RPS:
 
@@ -99,13 +99,13 @@ k6 run \
   -e MAX_VUS=100 \
   -e DURATION=5m \
   -e RUN=first-100-01 \
-  loadtest/news-contents-load.js
+  loadtest/news/news-contents-load.js
 ```
 
 스크립트 회귀 테스트는 실제 HTTP 요청 없이 실행한다.
 
 ```bash
-node --test loadtest/news-load.test.mjs
+node --test loadtest/news/news-load.test.mjs
 ```
 
 ## 결과 기록

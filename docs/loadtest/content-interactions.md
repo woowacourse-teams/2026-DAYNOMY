@@ -40,7 +40,7 @@ WHERE content_type = 'ASSET_CONTENT'
 script:
 
 ```text
-loadtest/content-interactions-load.js
+loadtest/news/content-interactions-load.js
 ```
 
 데이터 생성을 줄이기 위한 30초 워밍업 예시:
@@ -88,5 +88,5 @@ WHERE content_type = 'ASSET_CONTENT'
 실제 HTTP 요청과 DB 쓰기 없이 실행한다.
 
 ```bash
-node --test loadtest/content-interactions-load.test.mjs
+node --test loadtest/news/content-interactions-load.test.mjs
 ```
