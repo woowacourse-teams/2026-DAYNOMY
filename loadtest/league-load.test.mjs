@@ -33,7 +33,11 @@ function loadScript(file, env = {}) {
             totalPages: 1,
             items: [{ id: 1, title: '금리', kind: 'NEWS' }],
           }
-        : { publicId: 'test-investor', holdings: [{}], decisions: [{ transactionId: 1, reviews: [] }] };
+        : {
+            publicId: 'test-investor',
+            holdings: [{}],
+            decisions: [{ transactionId: 1, reviews: [] }],
+          };
   const source = readFileSync(new URL(file, import.meta.url), 'utf8')
     .replace(/^import .*;\n/gm, '')
     .replace(/export default function \((.*?)\)/, 'function run($1)')
@@ -46,6 +50,7 @@ function loadScript(file, env = {}) {
       QUERY: '금리',
       RPS: '100',
       VUS: '2',
+      RUN: 'test-run',
       ...env,
     },
     open: () =>
@@ -62,7 +67,9 @@ function loadScript(file, env = {}) {
       }
     },
     check: (response, predicates) =>
-      checks.push(Object.values(predicates).every((predicate) => predicate(response))),
+      checks.push(
+        Object.values(predicates).every((predicate) => predicate(response)),
+      ),
     http: {
       get: (url, options) => {
         calls.push({ url, options });
@@ -99,28 +106,60 @@ for (const file of scripts) {
   });
 
   test(`${file}: fixed arrival rate, latency thresholds and VU sizing`, () => {
-    for (const [rps, vus] of [[100, 50], [300, 150], [500, 250], [101, 51]]) {
-      const { options } = loadScript(file, { RPS: String(rps), VUS: undefined });
+    for (const [rps, vus] of [
+      [100, 50],
+      [300, 150],
+      [500, 250],
+      [101, 51],
+    ]) {
+      const { options } = loadScript(file, {
+        RPS: String(rps),
+        VUS: undefined,
+      });
       const scenario = Object.values(options.scenarios)[0];
       assert.equal(scenario.executor, 'constant-arrival-rate');
       assert.equal(scenario.rate, rps);
       assert.equal(scenario.timeUnit, '1s');
       assert.equal(scenario.duration, '5m');
       assert.equal(scenario.preAllocatedVUs, vus);
-      assert.equal(scenario.maxVUs, vus);
-      const metric = Object.keys(options.thresholds).find((key) => key.endsWith('_target_duration_ms'));
-      assert.deepEqual(Array.from(options.thresholds[metric]), ['p(95)<=300', 'p(99)<=500']);
-      assert.deepEqual(Array.from(options.thresholds['http_reqs{phase:target}']), [`count==${rps * 300}`]);
-      assert.deepEqual(Array.from(options.thresholds.dropped_iterations), ['count==0']);
+      assert.equal(
+        scenario.maxVUs,
+        file.includes('content-search') ? Math.max(vus, rps) : vus,
+      );
+      const metric = Object.keys(options.thresholds).find((key) =>
+        key.endsWith('_target_duration_ms'),
+      );
+      assert.deepEqual(Array.from(options.thresholds[metric]), [
+        'p(95)<=300',
+        'p(99)<=500',
+      ]);
+      assert.deepEqual(
+        Array.from(options.thresholds['http_reqs{phase:target}']),
+        [`count==${rps * 300}`],
+      );
+      assert.deepEqual(Array.from(options.thresholds.dropped_iterations), [
+        'count==0',
+      ]);
     }
-    assert.equal(Object.values(loadScript(file, { VUS: '75' }).options.scenarios)[0].preAllocatedVUs, 75);
-    assert.equal(Object.values(loadScript(file, { RPS: undefined, VUS: undefined }).options.scenarios)[0].rate, 100);
+    assert.equal(
+      Object.values(loadScript(file, { VUS: '75' }).options.scenarios)[0]
+        .preAllocatedVUs,
+      75,
+    );
+    assert.equal(
+      Object.values(
+        loadScript(file, { RPS: undefined, VUS: undefined }).options.scenarios,
+      )[0].rate,
+      100,
+    );
   });
 
   test(`${file}: preflight, measured requests and achieved RPS`, () => {
     const script = loadScript(file);
     const data = script.setup();
-    assert.ok(script.calls.every(({ options }) => options.tags.phase === 'preflight'));
+    assert.ok(
+      script.calls.every(({ options }) => options.tags.phase === 'preflight'),
+    );
     for (let index = 0; index < 5; index++) {
       script.execution.scenario.iterationInTest = index;
       script.run(data);
@@ -130,23 +169,59 @@ for (const file of scripts) {
     assert.ok(script.checks.every(Boolean));
     assert.equal(script.trends.length, 5);
     if (file.includes('follow-summary')) {
-      assert.equal(script.calls[0].options.cookies.access_token, 'fake1.payload.signature');
-      assert.equal(script.calls[1].options.cookies.access_token, 'fake2.payload.signature');
+      assert.equal(
+        script.calls[0].options.cookies.access_token,
+        'fake1.payload.signature',
+      );
+      assert.equal(
+        script.calls[1].options.cookies.access_token,
+        'fake2.payload.signature',
+      );
       assert.ok(script.calls.every(({ url }) => !url.includes('payload')));
     }
     if (file.includes('rankings')) {
-      assert.ok(script.calls.slice(1).every(({ url }) => url.includes('weekStart=2026-10-19')));
+      assert.ok(
+        script.calls
+          .slice(1)
+          .every(({ url }) => url.includes('weekStart=2026-10-19')),
+      );
     }
-    const metrics = { 'http_reqs{phase:target}': { values: { count: 30000, rate: 99 } } };
-    const metric = Object.keys(script.options.thresholds).find((key) => key.endsWith('_target_duration_ms'));
+    const metrics = {
+      'http_reqs{phase:target}': { values: { count: 30000, rate: 99 } },
+    };
+    const metric = Object.keys(script.options.thresholds).find((key) =>
+      key.endsWith('_target_duration_ms'),
+    );
     metrics[metric] = { values: { 'p(95)': 80, 'p(99)': 120 } };
     metrics.http_req_duration = { values: { 'p(95)': 900, 'p(99)': 1000 } };
     metrics.http_req_failed = { values: { rate: 0 } };
+    metrics['http_req_failed{phase:target}'] = { values: { rate: 0 } };
     metrics.checks = { values: { rate: 1 } };
     const report = script.handleSummary({ metrics });
     assert.match(report.stdout, /target: requests=30000\/30000, RPS=100\.00/);
     assert.match(report.stdout, /p95=80ms \(<=300\), p99=120ms \(<=500\)/);
-    assert.deepEqual(Object.keys(report), ['stdout']);
+    if (file.includes('content-search')) {
+      const filename = 'result-content-search-100rps-test-run.json';
+      assert.deepEqual(Object.keys(report), ['stdout', filename]);
+      assert.deepEqual(JSON.parse(report[filename]), {
+        api: 'GET /api/search/contents',
+        query: '금리',
+        run: 'test-run',
+        targetRps: 100,
+        duration: '5m',
+        vus: 2,
+        maxVus: 100,
+        plannedRequests: 30000,
+        actualRequests: 30000,
+        achievedRps: 100,
+        latency: { 'p(95)': 80, 'p(99)': 120 },
+        errorRate: 0,
+        checkRate: 1,
+        droppedIterations: 0,
+      });
+    } else {
+      assert.deepEqual(Object.keys(report), ['stdout']);
+    }
   });
 
   test(`${file}: failed HTTP, malformed JSON and empty data fail validation`, () => {
@@ -202,9 +277,14 @@ test('investor details: the last planned request runs and an extra boundary iter
 
 test('content search: a keyword is required and query parameters are encoded', () => {
   for (const QUERY of [undefined, '', '   ', '가'.repeat(101)]) {
-    assert.throws(() => loadScript('news/content-search-load.js', { QUERY }), /Set QUERY/);
+    assert.throws(
+      () => loadScript('news/content-search-load.js', { QUERY }),
+      /Set QUERY/,
+    );
   }
-  const script = loadScript('news/content-search-load.js', { QUERY: '  금리 & 경제  ' });
+  const script = loadScript('news/content-search-load.js', {
+    QUERY: '  금리 & 경제  ',
+  });
   script.setup();
   const url = new URL(script.calls[0].url);
   assert.equal(url.pathname, '/api/search/contents');
@@ -217,8 +297,29 @@ test('content search: a keyword is required and query parameters are encoded', (
   });
 });
 
+test('content search: duration and maximum VUs are configurable', () => {
+  const script = loadScript('news/content-search-load.js', {
+    RPS: '10',
+    VUS: '5',
+    MAX_VUS: '10',
+    DURATION: '30s',
+  });
+  const scenario = Object.values(script.options.scenarios)[0];
+  assert.equal(scenario.duration, '30s');
+  assert.equal(scenario.preAllocatedVUs, 5);
+  assert.equal(scenario.maxVUs, 10);
+  assert.deepEqual(
+    Array.from(script.options.thresholds['http_reqs{phase:target}']),
+    ['count==300'],
+  );
+});
+
 test('content search: invalid pagination and malformed items stop the preflight', () => {
-  for (const changes of [{ page: 0 }, { totalPages: 2 }, { items: [{ id: 0, kind: 'NEWS' }] }]) {
+  for (const changes of [
+    { page: 0 },
+    { totalPages: 2 },
+    { items: [{ id: 0, kind: 'NEWS' }] },
+  ]) {
     const script = loadScript('news/content-search-load.js');
     Object.assign(script.body, changes);
     assert.throws(() => script.setup(), /Preflight failed/);
