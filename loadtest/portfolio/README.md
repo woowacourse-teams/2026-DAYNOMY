@@ -120,8 +120,7 @@ runner에는 사전 파일 배치가 없다. Actions가 권한 `0600` 임시 계
 ### GitHub Actions
 
 **k6 포트폴리오 API 부하 테스트** workflow에서 실행할 시나리오와 프로필을 선택한다.
-새 수동 workflow는 기본 브랜치 `main`에 파일이 반영된 뒤 Actions에 표시된다. 표시된 이후에는 Run workflow에서 측정 코드가 반영된 브랜치를 선택한다.
-development 환경이 `dev` 브랜치만 허용한다면 `dev`에 merge한 뒤 `dev`를 선택한다.
+새 수동 workflow를 `dev` 브랜치에 반영한 뒤 Run workflow에서 `dev`를 선택해 실행한다.
 기존 `DEV_BASE_URL`, `K6_PROMETHEUS_RW_SERVER_URL`과 위 `K6_ACCOUNTS_JSON_GZ_BASE64` Secret을 사용한다.
 기존 53명용 `PORTFOLIO_ACCOUNTS_JSON_GZ_BASE64` Secret은 변경하지 않는다.
 `scenario`에는 API에 맞춰 `portfolio-get`, `portfolio-calculate`, `portfolio-performance`, `portfolio-transaction-v2` 중 하나를 선택한다. `profile`의 `100 RPS (초당 100건)`은 100 RPS·5분 본 측정과 1분 내부 워밍업을 설정한다. 목록에 없는 값은 `custom_rps`에 입력하며 `0`이면 profile을 사용한다. 데이터를 변경하는 `portfolio-calculate`, `portfolio-transaction-v2`는 `confirm_write`를 체크한다.

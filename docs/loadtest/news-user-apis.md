@@ -60,7 +60,7 @@ LIMIT 1;
 ## GitHub Actions 실행
 
 일반 소식 API는 `Actions → k6 소식 부하 테스트 → Run workflow`에서 브랜치, `scenario`, `profile`을 선택한다. 콘텐츠 인기 랭킹은 `Actions → k6 콘텐츠 인기 랭킹 부하 테스트`에서 `period_days`를 함께 지정한다. 스크립트 경로, JSON 파라미터와 VUS는 직접 작성하지 않는다.
-새 수동 workflow는 기본 브랜치 `main`에 파일이 반영된 뒤 Actions에 표시된다.
+새 수동 workflow를 `dev` 브랜치에 반영한 뒤 Actions에서 `dev`를 선택해 실행한다.
 
 | 입력          | 선택 기준                                                                 |
 | ------------- | ------------------------------------------------------------------------- |
