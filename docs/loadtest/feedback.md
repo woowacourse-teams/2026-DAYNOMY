@@ -12,39 +12,14 @@
 
 ## GitHub Actions 실행
 
-`Actions → k6 development load test → Run workflow`에서 `mode=custom-script`를 선택하고 다음 값을 입력한다.
+`Actions → k6 development load test → Run workflow`에서 다음 값을 선택한다.
 
-script:
+- `scenario`: `feedback-create`
+- `profile`: 측정할 요청률
+- `confirm_write`: 체크
+- `run_label`: 선택 입력
 
-```text
-loadtest/feedback-load.js
-```
-
-30초 워밍업:
-
-```json
-{
-  "RPS": 100,
-  "VUS": 100,
-  "MAX_VUS": 150,
-  "DURATION": "30s",
-  "RUN": "feedback-100-warmup"
-}
-```
-
-공식 측정:
-
-```json
-{
-  "RPS": 100,
-  "VUS": 100,
-  "MAX_VUS": 150,
-  "DURATION": "5m",
-  "RUN": "feedback-100-measure"
-}
-```
-
-쓰기 테스트라서 30초 워밍업도 약 3,001건을 저장한다. 서버가 이미 준비된 상태라면 워밍업은 생략할 수 있다.
+RPS, VUS, MAX_VUS, 측정 시간과 스크립트 경로는 공통 실행기가 프로필에 맞춰 결정한다. 쓰기 테스트는 추가 외부 워밍업을 하지 않고 스크립트의 사전 검증 1건 후 본 측정을 한 번 실행한다.
 
 ## 판정 기준
 

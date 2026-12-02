@@ -59,25 +59,23 @@ LIMIT 1;
 
 ## GitHub Actions 실행
 
-`Actions → k6 development load test → Run workflow`에서 브랜치와 `mode=news`를 선택한다. 소식 모드에서는 스크립트 경로나 JSON 파라미터를 직접 작성하지 않는다.
+`Actions → k6 development load test → Run workflow`에서 브랜치, `scenario`, `profile`을 선택한다. 스크립트 경로, JSON 파라미터와 VUS는 직접 작성하지 않는다.
 
-| 입력               | 선택 기준                                                            |
-| ------------------ | -------------------------------------------------------------------- |
-| `news_scenario`    | 위 표의 API에 맞는 시나리오                                          |
-| `news_profile`     | 빠른 연결 확인은 `smoke`, 실제 측정은 `100`, `300`, `500`            |
-| `news_execution`   | 기본 `warmup-and-measure`; 이미 워밍업을 마쳤을 때만 `measure-only`  |
-| `news_target_id`   | `news-detail`의 뉴스 ID 또는 `asset-contents`의 종목 ID              |
-| `news_case`        | `news-list`, `news-contents`의 페이지 위치                           |
-| `news_query`       | `content-search`에서 실제 결과가 존재하는 검색어                     |
-| `news_period_days` | `content-rankings` 집계 기간(1~30일)                                 |
-| `news_cache_start` | `popular-feed` 실행 시작 시 알고 있는 캐시 상태, 그 외에는 `UNKNOWN` |
-| `news_run_label`   | 선택 입력. 비우면 GitHub 실행 ID로 자동 생성                         |
+| 입력          | 선택 기준                                                                 |
+| ------------- | ------------------------------------------------------------------------- |
+| `scenario`    | `news-popular-feed`, `news-list` 등 API에 맞는 시나리오                   |
+| `profile`     | 빠른 연결 확인은 `smoke`, 본 측정은 필요한 숫자 RPS                       |
+| `target`      | 뉴스·종목 ID 또는 `news-content-search`의 검색어                          |
+| `variant`     | `news-list`, `news-contents`의 `FIRST`, `MIDDLE`, `LAST`                  |
+| `period_days` | `news-content-rankings` 집계 기간(1~30일)                                 |
+| `cache_start` | `news-popular-feed` 실행 시작 시 알고 있는 캐시 상태, 그 외에는 `UNKNOWN` |
+| `run_label`   | 선택 입력. 비우면 GitHub 실행 ID로 자동 생성                              |
 
 `warmup-and-measure`는 같은 프로필로 워밍업과 본 측정을 순서대로 실행한다. 워밍업이 성능 기준만 초과해 k6 종료 코드 99를 반환해도 본 측정은 계속하지만, 설정·네트워크·스크립트 오류는 즉시 중단한다. 결과는 실행 요약 표와 `loadtest/result-*.json` artifact에서 확인한다.
 
 `CACHE_START=COLD`는 캐시를 비우는 명령이 아니라 실행 당시 상태를 기록하는 값이다. 콜드 캐시 측정 전에는 개발 환경의 대상 캐시를 외부에서 비우고 실행해야 한다. 자동 워밍업 뒤 본 측정은 `WARM`으로 기록된다.
 
-각 API에서 300 RPS는 통과하고 500 RPS는 실패하면 별도 프로필을 코드에 추가하기 전에 이슈에 필요한 RPS를 합의한다. 현재 `news` 모드는 재현 가능한 공통 프로필만 제공한다.
+각 API에서 300 RPS는 통과하고 500 RPS는 실패하면 지원되는 중간 숫자 프로필로 최대 통과 구간을 좁힌다.
 
 ## 스크립트 검증
 
