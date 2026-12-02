@@ -41,50 +41,18 @@
 
 ## GitHub Actions 실행
 
-`k6 development smoke test`에서 script로 `loadtest/news/news-contents-load.js`를 선택한다.
+`Actions → k6 news development load test → Run workflow`에서 다음처럼 선택한다.
 
-100 RPS:
+- `scenario`: `news-contents`
+- `profile`: `100`, `300`, `500` 중 측정할 값
+- `execution`: `warmup-and-measure`
+- `case`: `FIRST`, `MIDDLE`, `LAST` 중 측정할 위치
 
-```json
-{
-  "CASE": "FIRST",
-  "RPS": 100,
-  "VUS": 75,
-  "MAX_VUS": 100,
-  "DURATION": "5m",
-  "RUN": "first-100-01"
-}
-```
-
-300 RPS:
-
-```json
-{
-  "CASE": "FIRST",
-  "RPS": 300,
-  "VUS": 225,
-  "MAX_VUS": 300,
-  "DURATION": "5m",
-  "RUN": "first-300-01"
-}
-```
-
-500 RPS:
-
-```json
-{
-  "CASE": "FIRST",
-  "RPS": 500,
-  "VUS": 375,
-  "MAX_VUS": 500,
-  "DURATION": "5m",
-  "RUN": "first-500-01"
-}
-```
+나머지 시나리오 전용 입력은 기본값으로 둔다. 실행기는 프로필에 맞는 RPS, VUS, MAX_VUS와 5분 측정 시간을 넣고 워밍업 후 본 측정을 이어서 실행한다.
 
 `FIRST`가 끝나면 같은 순서로 `MIDDLE`, `LAST`를 실행한다. 300 RPS는 통과하고 500 RPS는 실패한다면 400 RPS부터 측정해 50 RPS 단위로 최대 통과 구간을 좁힌다.
 
-결과는 `result-news-contents-<case>-<rps>rps-<run>.json`으로 Actions artifact에 보관된다.
+결과는 GitHub 실행 요약과 `result-news-contents-<case>-<rps>rps-<run>.json` Actions artifact에 보관된다.
 
 ## 직접 실행
 
