@@ -1,126 +1,58 @@
-name: k6 development load test
+name: k6 development load test core
 
 on:
-  workflow_dispatch:
+  workflow_call:
     inputs:
       scenario:
-        description: '실행할 부하 테스트 시나리오'
         required: true
-        type: choice
-        default: news-popular-feed
-        options:
-          - news-popular-feed
-          - news-list
-          - news-detail
-          - news-contents
-          - news-asset-contents
-          - news-content-rankings
-          - news-people
-          - news-content-search
-          - league-rankings
-          - league-investor-details
-          - league-follow-summary
-          - auth-google
-          - auth-refresh
-          - auth-logout
-          - member-get
-          - member-patch
-          - member-delete
-          - feedback-create
-          - content-interaction-create
-          - portfolio-get
-          - portfolio-calculate
-          - portfolio-performance
-          - portfolio-transaction-v2
-          - portfolio-analysis-v1
-          - portfolio-analysis-v2
-          - portfolio-transactions-v1
-          - portfolio-transactions-v2
+        type: string
       profile:
-        description: '부하 수준. 실행 시간과 VU는 시나리오에 맞게 자동 설정'
         required: true
-        type: choice
-        default: '100 RPS (초당 100건)'
-        options:
-          - '빠른 확인 (Smoke, 시나리오별 설정)'
-          - '1 RPS (초당 1건)'
-          - '10 RPS (초당 10건)'
-          - '20 RPS (초당 20건)'
-          - '50 RPS (초당 50건)'
-          - '100 RPS (초당 100건)'
-          - '200 RPS (초당 200건)'
-          - '300 RPS (초당 300건)'
-          - '500 RPS (초당 500건)'
+        type: string
       custom_rps:
-        description: '직접 입력할 초당 요청 수. 0이면 위 부하 수준 사용'
         required: false
         type: number
         default: 0
       target:
-        description: '선택 시나리오의 ID, 공개 ID 또는 검색어'
         required: false
         type: string
+        default: ''
       variant:
-        description: '페이지 위치 또는 포트폴리오 분석 CASE'
         required: false
-        type: choice
+        type: string
         default: FIRST
-        options:
-          - FIRST
-          - MIDDLE
-          - LAST
-          - B1
-          - B2
-          - B3
-          - B4
       period_days:
-        description: '콘텐츠 인기 집계 기간(1~30일)'
         required: false
         type: number
         default: 7
       fixture_file:
-        description: '인증 시나리오용 private runner fixture 경로'
         required: false
         type: string
+        default: ''
       reference_date:
-        description: '포트폴리오 거래 기준일(YYYY-MM-DD)'
         required: false
         type: string
+        default: ''
       trade_months_ago:
-        description: '포트폴리오 거래일 개월 수'
         required: false
-        type: choice
+        type: string
         default: '1'
-        options:
-          - '0'
-          - '1'
-          - '6'
       performance_months:
-        description: '포트폴리오 수익률 조회 기간'
         required: false
-        type: choice
+        type: string
         default: '1'
-        options:
-          - '1'
-          - '6'
-          - '12'
       api_mode:
-        description: '포트폴리오 분석 외부 API 모드'
         required: false
-        type: choice
+        type: string
         default: fake
-        options:
-          - fake
-          - real
       confirm_write:
-        description: '데이터 변경 시나리오 실행 동의'
-        required: true
+        required: false
         type: boolean
         default: false
       run_label:
-        description: '선택 입력. 비우면 GitHub 실행 ID 사용'
         required: false
         type: string
+        default: ''
 
 permissions:
   contents: read
