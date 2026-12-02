@@ -41,7 +41,7 @@
 
 ## GitHub Actions 실행
 
-`Actions → k6 development load test → Run workflow`에서 다음처럼 선택한다.
+`Actions → k6 소식 부하 테스트 → Run workflow`에서 다음처럼 선택한다.
 
 - `scenario`: `news-contents`
 - `profile`: 한국어 설명이 표시된 부하 수준

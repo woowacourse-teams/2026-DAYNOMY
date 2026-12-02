@@ -59,7 +59,7 @@ LIMIT 1;
 
 ## GitHub Actions 실행
 
-`Actions → k6 development load test → Run workflow`에서 브랜치, `scenario`, `profile`을 선택한다. 스크립트 경로, JSON 파라미터와 VUS는 직접 작성하지 않는다.
+`Actions → k6 소식 부하 테스트 → Run workflow`에서 브랜치, `scenario`, `profile`을 선택한다. 스크립트 경로, JSON 파라미터와 VUS는 직접 작성하지 않는다. 소식 화면에는 소식 전용 입력만 표시되며 실제 실행은 공용 k6 워크플로가 담당한다.
 
 | 입력          | 선택 기준                                                                 |
 | ------------- | ------------------------------------------------------------------------- |
