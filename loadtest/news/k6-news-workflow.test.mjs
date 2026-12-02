@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { LOADTEST_PROFILES, LOADTEST_SCENARIOS } from '../resolve-loadtest.mjs';
+import {
+  LOADTEST_PROFILE_OPTIONS,
+  LOADTEST_SCENARIOS,
+} from '../resolve-loadtest.mjs';
 
 const workflow = readFileSync(
   new URL('../../.github/workflows/k6-dev.yml', import.meta.url),
@@ -18,21 +21,12 @@ function optionsBetween(start, end) {
 test('the workflow exposes one scenario catalog and no execution mode or script path', () => {
   assert.match(workflow, /^name: k6 development load test$/m);
   assert.deepEqual(optionsBetween('scenario', 'profile'), LOADTEST_SCENARIOS);
-  assert.deepEqual(optionsBetween('profile', 'target'), [
-    'smoke',
-    '1',
-    '10',
-    '20',
-    '50',
-    '100',
-    '200',
-    '300',
-    '500',
-  ]);
   assert.deepEqual(
-    new Set(optionsBetween('profile', 'target')),
-    new Set(LOADTEST_PROFILES),
+    optionsBetween('profile', 'custom_rps'),
+    LOADTEST_PROFILE_OPTIONS,
   );
+  assert.match(workflow, /^      custom_rps:$/m);
+  assert.match(workflow, /LOAD_CUSTOM_RPS: \$\{\{ inputs\.custom_rps \}\}/);
   assert.doesNotMatch(workflow, /^      (mode|script|params|news_scenario):$/m);
   assert.doesNotMatch(workflow, /^      cache_start:$/m);
   assert.doesNotMatch(workflow, /LOAD_CACHE_START|NEWS_CACHE_START/);

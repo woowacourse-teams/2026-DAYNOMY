@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  LOADTEST_PROFILE_OPTIONS,
   LOADTEST_PROFILES,
   LOADTEST_SCENARIOS,
   resolveLoadtest,
@@ -37,10 +38,24 @@ test('catalog exposes one selectable scenario list and common profiles', () => {
     '500',
     'smoke',
   ]);
+  assert.deepEqual(LOADTEST_PROFILE_OPTIONS, [
+    '빠른 확인 (Smoke, 시나리오별 설정)',
+    '1 RPS (초당 1건)',
+    '10 RPS (초당 10건)',
+    '20 RPS (초당 20건)',
+    '50 RPS (초당 50건)',
+    '100 RPS (초당 100건)',
+    '200 RPS (초당 200건)',
+    '300 RPS (초당 300건)',
+    '500 RPS (초당 500건)',
+  ]);
 });
 
 test('read scenarios receive automatic VU sizing and external warmup', () => {
-  const resolved = resolveLoadtest(input);
+  const resolved = resolveLoadtest({
+    ...input,
+    profile: '100 RPS (초당 100건)',
+  });
   assert.equal(resolved.LOAD_ADAPTER, 'k6');
   assert.equal(resolved.K6_SCRIPT, 'loadtest/league-rankings-load.js');
   assert.equal(resolved.LOAD_WARMUP, 'true');
@@ -48,6 +63,34 @@ test('read scenarios receive automatic VU sizing and external warmup', () => {
     RPS: 100,
     VUS: 50,
   });
+});
+
+test('custom RPS overrides the selected profile within the scenario limit', () => {
+  const resolved = resolveLoadtest({
+    ...input,
+    profile: '100 RPS (초당 100건)',
+    customRps: 150,
+  });
+  assert.equal(resolved.LOAD_PROFILE, 'custom-150');
+  assert.deepEqual(JSON.parse(resolved.K6_PARAMS_JSON), {
+    RPS: 150,
+    VUS: 75,
+  });
+
+  assert.throws(
+    () =>
+      resolveLoadtest({
+        ...input,
+        scenario: 'portfolio-analysis-v2',
+        customRps: 21,
+        confirmWrite: true,
+      }),
+    /CUSTOM_RPS from 1 to 20/,
+  );
+  assert.throws(
+    () => resolveLoadtest({ ...input, customRps: -1 }),
+    /CUSTOM_RPS must be 0 or a positive integer/,
+  );
 });
 
 test('news scenarios use the existing guided runner with mandatory warmup', () => {
@@ -61,6 +104,14 @@ test('news scenarios use the existing guided runner with mandatory warmup', () =
   assert.equal(resolved.NEWS_PROFILE, '300');
   assert.equal(resolved.NEWS_EXECUTION, 'warmup-and-measure');
   assert.equal(Object.hasOwn(resolved, 'NEWS_CACHE_START'), false);
+
+  const custom = resolveLoadtest({
+    ...input,
+    scenario: 'news-popular-feed',
+    customRps: 150,
+  });
+  assert.equal(custom.LOAD_PROFILE, 'custom-150');
+  assert.equal(custom.NEWS_CUSTOM_RPS, 150);
 });
 
 test('scenario-specific targets and fixtures are validated', () => {
@@ -135,6 +186,18 @@ test('portfolio adapters preserve internal warmup and private fixture contracts'
   assert.equal(params.MODE, 'stress');
   assert.equal(params.RPS, 50);
   assert.equal(params.REFERENCE_DATE, '2026-10-16');
+
+  const customTransactions = resolveLoadtest({
+    ...input,
+    scenario: 'portfolio-transactions-v2',
+    customRps: 150,
+    referenceDate: '2026-10-16',
+    confirmWrite: true,
+  });
+  const customParams = JSON.parse(customTransactions.K6_PARAMS_JSON);
+  assert.equal(customTransactions.LOAD_PROFILE, 'custom-150');
+  assert.equal(customParams.MODE, 'stress');
+  assert.equal(customParams.RPS, 150);
 });
 
 test('unsupported scenario and profile combinations stop before k6', () => {

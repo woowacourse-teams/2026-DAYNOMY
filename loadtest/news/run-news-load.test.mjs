@@ -59,6 +59,22 @@ test('warmup and measurement use the same profile with distinct runs', () => {
   assert.equal(plan.phases[1].params.RUN, 'gh-123-2-measure');
 });
 
+test('custom RPS receives automatic VU sizing', () => {
+  const plan = buildPlan({ ...defaults, customRps: 150 });
+  assert.equal(plan.profile, 'custom-150');
+  assert.deepEqual(plan.phases[0].params, {
+    RPS: 150,
+    VUS: 113,
+    MAX_VUS: 150,
+    DURATION: '5m',
+    RUN: 'gh-123-2-warmup',
+  });
+  assert.throws(
+    () => buildPlan({ ...defaults, customRps: 501 }),
+    /CUSTOM_RPS must be an integer from 0 to 500/,
+  );
+});
+
 test('scenario-specific inputs are mapped and validated', () => {
   assert.equal(
     buildPlan({
