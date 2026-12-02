@@ -22,41 +22,36 @@ export function summarizeReports(reports, plan = null) {
       `- SHA: \`${plan.gitSha || '-'}\``,
       '',
     );
-    if (plan.cacheNotice) lines.push(`> ${plan.cacheNotice}`, '');
   }
   if (reports.length === 0) {
     lines.push('결과 JSON이 생성되지 않았습니다.', '');
     return lines.join('\n');
   }
   lines.push(
-    '| 단계 | API | RPS | 요청 | p95 | p99 | 오류율 | 누락 | 캐시 |',
-    '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |',
+    '| 단계 | API | RPS | 요청 | p95 | p99 | 오류율 | 누락 |',
+    '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |',
   );
   for (const report of reports) {
     const latency = report.targetLatency || report.latency || {};
     lines.push(
-      `| ${phaseOf(report)} | ${text(report.api)} | ${text(report.targetRps)} | ${text(report.actualRequests)}/${text(report.plannedRequests)} | ${text(latency['p(95)'])} ms | ${text(latency['p(99)'])} ms | ${text(report.errorRate)} | ${text(report.droppedIterations)} | ${text(report.cacheStart)} |`,
+      `| ${phaseOf(report)} | ${text(report.api)} | ${text(report.targetRps)} | ${text(report.actualRequests)}/${text(report.plannedRequests)} | ${text(latency['p(95)'])} ms | ${text(latency['p(99)'])} ms | ${text(report.errorRate)} | ${text(report.droppedIterations)} |`,
     );
   }
   lines.push('');
   const probeReports = reports.filter((report) => report.probeLatency);
   if (probeReports.length > 0) {
     lines.push(
-      '### 인기순 피드 캐시 프로브',
+      '### 인기순 피드 최초·반복 프로브',
       '',
-      '| 단계 | 시작 상태(선언) | 최초 프로브 평균 | 반복 프로브 평균 |',
-      '| --- | --- | ---: | ---: |',
+      '| 단계 | 최초 프로브 평균 | 반복 프로브 평균 |',
+      '| --- | ---: | ---: |',
     );
     for (const report of probeReports) {
       lines.push(
-        `| ${phaseOf(report)} | ${text(report.cacheStart)} | ${text(report.probeLatency.first?.avg)} ms | ${text(report.probeLatency.repeat?.avg)} ms |`,
+        `| ${phaseOf(report)} | ${text(report.probeLatency.first?.avg)} ms | ${text(report.probeLatency.repeat?.avg)} ms |`,
       );
     }
-    lines.push(
-      '',
-      '> `COLD`는 캐시 삭제가 확인됐다는 뜻이 아니라 실행 전에 입력한 시작 상태입니다. 최초·반복 프로브 차이와 서버 캐시 지표를 함께 확인하세요.',
-      '',
-    );
+    lines.push('');
   }
   return lines.join('\n');
 }

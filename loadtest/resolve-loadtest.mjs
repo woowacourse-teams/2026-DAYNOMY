@@ -283,7 +283,6 @@ function newsEnvironment(definition, input, label) {
     testCase: input.variant || 'FIRST',
     query: definition.newsScenario === 'content-search' ? target : '',
     periodDays: input.periodDays || 7,
-    cacheStart: input.cacheStart || 'UNKNOWN',
     runLabel: label,
     runId: input.runId,
     runAttempt: input.runAttempt,
@@ -299,7 +298,6 @@ function newsEnvironment(definition, input, label) {
     NEWS_CASE: newsInput.testCase,
     NEWS_QUERY: newsInput.query,
     NEWS_PERIOD_DAYS: newsInput.periodDays,
-    NEWS_CACHE_START: newsInput.cacheStart,
     NEWS_RUN_LABEL: newsInput.runLabel,
   };
 }
@@ -342,7 +340,6 @@ function environmentInput(environment) {
     target: environment.LOAD_TARGET,
     variant: environment.LOAD_VARIANT,
     periodDays: environment.LOAD_PERIOD_DAYS,
-    cacheStart: environment.LOAD_CACHE_START,
     fixtureFile: environment.LOAD_FIXTURE_FILE,
     referenceDate: environment.LOAD_REFERENCE_DATE,
     tradeMonthsAgo: environment.LOAD_TRADE_MONTHS_AGO,

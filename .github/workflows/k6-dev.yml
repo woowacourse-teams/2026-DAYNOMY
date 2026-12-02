@@ -73,15 +73,6 @@ on:
         required: false
         type: number
         default: 7
-      cache_start:
-        description: '인기순 피드 시작 캐시 상태 선언'
-        required: false
-        type: choice
-        default: UNKNOWN
-        options:
-          - UNKNOWN
-          - COLD
-          - WARM
       fixture_file:
         description: '인증 시나리오용 private runner fixture 경로'
         required: false
@@ -155,7 +146,6 @@ jobs:
           LOAD_TARGET: ${{ inputs.target }}
           LOAD_VARIANT: ${{ inputs.variant }}
           LOAD_PERIOD_DAYS: ${{ inputs.period_days }}
-          LOAD_CACHE_START: ${{ inputs.cache_start }}
           LOAD_FIXTURE_FILE: ${{ inputs.fixture_file }}
           LOAD_REFERENCE_DATE: ${{ inputs.reference_date }}
           LOAD_TRADE_MONTHS_AGO: ${{ inputs.trade_months_ago }}

@@ -67,14 +67,6 @@ export function buildPlan(input) {
     throw new Error('EXECUTION must be warmup-and-measure or measure-only.');
   }
 
-  const cacheStart = (input.cacheStart || 'UNKNOWN').trim().toUpperCase();
-  if (!['UNKNOWN', 'COLD', 'WARM'].includes(cacheStart)) {
-    throw new Error('CACHE_START must be UNKNOWN, COLD or WARM.');
-  }
-  if (scenarioName !== 'popular-feed' && cacheStart !== 'UNKNOWN') {
-    throw new Error('CACHE_START is supported only by popular-feed.');
-  }
-
   const targetId = String(input.targetId || '').trim();
   if (scenario.idParameter && !targetId) {
     throw new Error(`${scenario.idParameter} requires TARGET_ID.`);
@@ -116,16 +108,10 @@ export function buildPlan(input) {
 
   const phaseNames =
     execution === 'warmup-and-measure' ? ['warmup', 'measure'] : ['measure'];
-  const phases = phaseNames.map((phase) => {
-    const params = { ...common, RUN: `${runLabel}-${phase}` };
-    if (scenarioName === 'popular-feed') {
-      params.CACHE_START =
-        phase === 'measure' && execution === 'warmup-and-measure'
-          ? 'WARM'
-          : cacheStart;
-    }
-    return { phase, params };
-  });
+  const phases = phaseNames.map((phase) => ({
+    phase,
+    params: { ...common, RUN: `${runLabel}-${phase}` },
+  }));
 
   return {
     scenario: scenarioName,
@@ -134,10 +120,6 @@ export function buildPlan(input) {
     script: scenario.script,
     runLabel,
     phases,
-    cacheNotice:
-      scenarioName === 'popular-feed' && cacheStart === 'COLD'
-        ? 'COLD is declared only; clear the development cache before this run.'
-        : null,
   };
 }
 
@@ -217,7 +199,6 @@ function environmentInput(environment) {
     testCase: environment.NEWS_CASE,
     query: environment.NEWS_QUERY,
     periodDays: environment.NEWS_PERIOD_DAYS,
-    cacheStart: environment.NEWS_CACHE_START,
     runLabel: environment.NEWS_RUN_LABEL,
     runId: environment.GITHUB_RUN_ID,
     runAttempt: environment.GITHUB_RUN_ATTEMPT,
@@ -230,7 +211,6 @@ const invokedPath = process.argv[1]
 if (invokedPath === import.meta.url) {
   try {
     const plan = buildPlan(environmentInput(process.env));
-    if (plan.cacheNotice) console.warn(plan.cacheNotice);
     process.exitCode = executePlan(plan, process.env);
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));

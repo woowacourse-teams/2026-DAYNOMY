@@ -10,7 +10,6 @@ const maxVus = Number(__ENV.MAX_VUS || Math.max(vus, targetRps));
 const duration = (__ENV.DURATION || '5m').trim();
 const runLabel = (__ENV.RUN || '1').trim();
 const minimumTotalElements = Number(__ENV.MIN_TOTAL_ELEMENTS || 1);
-const cacheStart = (__ENV.CACHE_START || 'UNKNOWN').trim().toUpperCase();
 
 function durationSeconds(value) {
   const match = /^(\d+)(s|m)$/.exec(value);
@@ -45,10 +44,6 @@ if (!/^[A-Za-z0-9._-]+$/.test(runLabel)) {
     'RUN may contain only letters, numbers, dot, underscore and hyphen.',
   );
 }
-if (!['UNKNOWN', 'COLD', 'WARM'].includes(cacheStart)) {
-  throw new Error('CACHE_START must be UNKNOWN, COLD or WARM.');
-}
-
 const measurementSeconds = durationSeconds(duration);
 const plannedRequests = targetRps * measurementSeconds;
 const targetLatency = new Trend(
@@ -85,7 +80,6 @@ export const options = {
   tags: {
     test_type: 'load',
     api: 'news_feed_popular',
-    cache_start: cacheStart.toLowerCase(),
     run: runLabel,
   },
   summaryTrendStats: ['avg', 'p(95)', 'p(99)', 'max'],
@@ -184,17 +178,9 @@ export function handleSummary(data) {
   const errorRate = values(data, 'http_req_failed{phase:target}').rate ?? null;
   const checkRate = values(data, 'checks').rate ?? null;
   const dropped = values(data, 'dropped_iterations').count || 0;
-  const cacheInterpretation =
-    cacheStart === 'COLD'
-      ? 'The first probe is a cold-cache candidate only if the cache was externally cleared before this run; the repeat probe is the warm-cache candidate.'
-      : cacheStart === 'WARM'
-        ? 'The cache was declared warm before this run; both probes are warm-cache candidates.'
-        : 'Cache state was not declared; compare the first and repeat probes without labeling either as verified cold or warm.';
   const result = {
     api: 'GET /api/news/feed?source=DAYNOMY&page=1&size=4&sort=POPULAR',
     run: runLabel,
-    cacheStart,
-    cacheInterpretation,
     targetRps,
     duration,
     vus,
@@ -213,11 +199,10 @@ export function handleSummary(data) {
     checkRate,
     droppedIterations: dropped,
   };
-  const filename = `result-news-feed-popular-${cacheStart.toLowerCase()}-${targetRps}rps-${runLabel}.json`;
+  const filename = `result-news-feed-popular-${targetRps}rps-${runLabel}.json`;
   return {
     stdout:
       `Popular news feed: ${vus}-${maxVus} VUs, ${duration}, target=${targetRps} RPS\n` +
-      `cache start=${cacheStart} (declared; the script does not clear the server cache)\n` +
       `probes: first=${firstProbe.avg ?? 'n/a'}ms, repeat=${repeatProbe.avg ?? 'n/a'}ms, dataset=${totalElements ?? 'n/a'}\n` +
       `target: requests=${requests}/${plannedRequests}, RPS=${result.achievedRps.toFixed(2)}, ` +
       `p95=${latency['p(95)'] ?? 'n/a'}ms (<=300), ` +
