@@ -1,5 +1,8 @@
 package org.grit.daynomy.portfolio.ai;
 
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
@@ -10,7 +13,10 @@ import java.nio.file.Path;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.grit.daynomy.portfolio.config.PortfolioNewsCollectionSettings;
 import org.grit.daynomy.portfolio.domain.*;
+import org.grit.daynomy.portfolio.repository.PortfolioNewsCollectionRepository;
+import org.grit.daynomy.portfolio.service.PortfolioNewsCollectionService;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.client.RestClient;
 
@@ -88,12 +94,49 @@ public final class PortfolioAnalysisLiveEvaluation {
             name,
             "new_preparation",
             () -> {
-              var urls =
-                  search.search(
+              var runs = new ArrayList<Map<String, Object>>();
+              var repository = mock(PortfolioNewsCollectionRepository.class);
+              var keys = new HashMap<UUID, String>();
+              when(repository.claim(anyString(), any(), anyInt()))
+                  .thenAnswer(
+                      invocation -> {
+                        var id = UUID.randomUUID();
+                        keys.put(id, invocation.getArgument(0));
+                        return Optional.of(id);
+                      });
+              doAnswer(
+                      invocation -> {
+                        PortfolioNewsCollection result = invocation.getArgument(1);
+                        runs.add(
+                            Map.of(
+                                "target", keys.get(invocation.getArgument(0)),
+                                "status", result.status().name(),
+                                "candidateCount", result.candidateCount(),
+                                "readableSources", result.sources().size(),
+                                "failureReason", Objects.toString(result.failureReason(), "")));
+                        return null;
+                      })
+                  .when(repository)
+                  .complete(any(), any(), any());
+              var collection =
+                  new PortfolioNewsCollectionService(
+                      search,
+                      documents,
+                      repository,
+                      new PortfolioNewsCollectionSettings(
+                          6, 18, Duration.ofMinutes(2), Duration.ofDays(7)));
+              var collected =
+                  collection.collect(
                       new PortfolioNewsTarget(
-                          "asset:" + asset.id(), asset.name() + " / " + name + " 주요 사건 및 정정"),
-                      today);
-              var collected = PortfolioNewsCollection.collected(urls, documents.fetchAll(urls));
+                          "asset:" + asset.id(),
+                          asset.name()
+                              + " / "
+                              + name
+                              + " ("
+                              + asset.code()
+                              + ", "
+                              + asset.market()
+                              + ") 기업 주요 뉴스"));
               var extractionFailures = new ArrayList<String>();
               for (var source : collected.sources().stream().limit(2).toList()) {
                 try {
@@ -130,8 +173,10 @@ public final class PortfolioAnalysisLiveEvaluation {
                 }
               }
               return Map.of(
-                  "candidateUrls",
-                  urls,
+                  "collectionRuns",
+                  runs,
+                  "readableUrls",
+                  collected.sources().stream().map(PortfolioNewsCollection.Source::url).toList(),
                   "readableSources",
                   collected.sources().size(),
                   "matchedEvents",
@@ -313,7 +358,7 @@ public final class PortfolioAnalysisLiveEvaluation {
                 "asOf",
                 today.toString(),
                 "scope",
-                "Live AI and document clients; no DB, scheduler, shared cache or recovery orchestration. New preparation separately measured. Live price unavailable; controlled price is synthetic. Two trials per live path; no p95 or causal quality score.",
+                "Live AI/document clients and collection recovery service; mocked repository always grants reservations. No DB, scheduler, shared cache, alias recovery or request recovery orchestration. New preparation separately measured. Live price unavailable; controlled price is synthetic. Two trials per live path; no p95 or causal quality score.",
                 "measurements",
                 measurements));
   }
