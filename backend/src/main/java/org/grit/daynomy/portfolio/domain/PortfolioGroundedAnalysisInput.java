@@ -20,7 +20,7 @@ public record PortfolioGroundedAnalysisInput(
 
   public String cacheVersion() {
     try {
-      return "grounded-v1-"
+      return "grounded-v2-"
           + HexFormat.of()
               .formatHex(
                   MessageDigest.getInstance("SHA-256")
