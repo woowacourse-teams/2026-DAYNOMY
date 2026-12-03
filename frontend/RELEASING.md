@@ -24,20 +24,30 @@ Sentry 소스맵 업로드는 빌드 job에서 실행하고, 소스맵을 제거
 | Patch | 기존 기능의 오류 수정                                    |
 
 1. `dev` 기준의 작업 브랜치에서 `package.json`·`package-lock.json` 버전을 올리고
-   [CHANGELOG.md](CHANGELOG.md)를 갱신합니다. 이번 릴리스 대상은 `2.0.10`입니다.
+   [CHANGELOG.md](CHANGELOG.md)를 갱신합니다. 이번 릴리스 대상은 `2.0.11`입니다.
 
    ```bash
    cd frontend
-   npm version 2.0.10 --no-git-tag-version
+   npm version 2.0.11 --no-git-tag-version
    ```
 
 2. `dev`에서 확인한 뒤 `main`에 병합합니다. 포맷·린트·타입 검사·테스트·빌드와
-   배포 검증이 모두 성공하면 해당 커밋에 `v2.0.10` Git tag를 생성합니다.
+   배포 검증이 모두 성공하면 해당 커밋에 `v2.0.11` Git tag를 생성합니다.
 3. Git tag·이미지 버전·Sentry release가 일치하는지 확인하고 공개 기능을 직접 확인합니다.
    자동 검사는 프론트 HTML, `/api/news`, `/api/auth/csrf`, Google 로그인 리디렉션까지입니다.
 
 실패하면 Git tag를 만들지 않습니다. 재시도 시 같은 커밋의 기존 버전 이미지를 재사용합니다.
 버전은 개발자가 올리며, 이미 태그가 있는 버전의 후속 변경은 SHA 이미지로 배포합니다.
+
+## v2.0.11 반영 순서
+
+이번 버전 준비 작업은 이슈 #992와 `codex/chore/FE/#992-release-2.0.11` 브랜치에서 진행합니다.
+
+1. `package.json`과 `package-lock.json`의 최상위·루트 패키지 버전이 모두 `2.0.11`인지 확인하고, `CHANGELOG.md`의 v2.0.11 기록을 검토합니다. `Unreleased`는 다음 릴리스용으로 유지합니다.
+2. 작업 브랜치에서 포맷·린트·타입 검사·테스트·빌드와 기존 릴리스 스크립트 검사를 완료하고, 버전 준비 PR을 `dev`에 먼저 반영합니다.
+3. 운영 릴리스 #986의 범위는 #979의 포트폴리오 분석 공유 서비스 내부 구조 개선, #983의 뉴스 AI 작업 재시도·제한시간 및 취소 처리, #985의 이메일 스케줄러 종료 시 미래 예약 취소와 이번 버전 준비입니다. 공개 API 호환성을 유지하는 수정이며 DB 마이그레이션·JVM·메모리·배포 제어기는 변경하지 않습니다. 아직 dev에 머지하지 않은 PR은 포함하지 않습니다.
+4. `dev → main` 릴리스 PR의 제목·본문을 `v2.0.11`과 최종 변경 범위로 갱신하고 새 head의 CI·팀원 승인을 확인합니다. 백엔드 변경이 포함되므로 같은 커밋의 운영 백엔드 CD가 성공한 뒤 프론트엔드를 전환합니다.
+5. 운영 배포 성공 후 `v2.0.11` 태그·GHCR 이미지·Sentry release와 배포 커밋을 대조합니다. 이메일 스케줄러 종료 대기는 기존 운영 종료 요청→JVM 종료 약30.6초와 수정 버전의 실제 로그로 비교하며, 측정 전에는 개선 수치를 확정하지 않습니다. 실행 중 발송·배치를 중단해 측정하지 않습니다.
 
 ## v2.0.10 반영 순서
 
@@ -170,7 +180,7 @@ bash scripts/test-deploy-frontend.sh
 
 일반 `npm run build`의 정적 파일에는 릴리스 버전이 별도로 표시되지 않습니다. 운영 CI는
 `resolve-release-version.sh`의 `image_tag`를 Docker 이미지 태그·`org.opencontainers.image.version`
-라벨과 `SENTRY_RELEASE`에 공통으로 사용합니다. 새 릴리스에서는 세 값이 `v2.0.10`인지 확인합니다.
+라벨과 `SENTRY_RELEASE`에 공통으로 사용합니다. 새 릴리스에서는 세 값이 `v2.0.11`인지 확인합니다.
 HTML의 `daynomy-deployment` 메타 태그는 버전 대신 환경·커밋을 기록하므로 같은 이미지의
 `org.opencontainers.image.revision`과 커밋이 일치하는지 대조합니다.
 
