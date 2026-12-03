@@ -115,6 +115,7 @@ public class PortfolioNewsCollectionService {
                     ? search.searchForEvidence(
                         target,
                         today,
+                        unavailable,
                         Stream.concat(previousUrls.stream(), urls.stream()).distinct().toList())
                     : rejectedCandidates == null
                         ? search.searchAlternative(target, today, unavailable, urls)

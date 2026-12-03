@@ -82,7 +82,8 @@ class PortfolioNewsCollectionServiceTest {
     when(search.searchForEvidence(eq(target), any(), eq(List.of(old))))
         .thenReturn(List.of(unavailable));
     when(documents.fetchAll(List.of(unavailable))).thenReturn(Map.of());
-    when(search.searchForEvidence(eq(target), any(), eq(List.of(old, unavailable))))
+    when(search.searchForEvidence(
+            eq(target), any(), eq(List.of(unavailable)), eq(List.of(old, unavailable))))
         .thenReturn(List.of(fresh));
     when(documents.fetchAll(List.of(fresh)))
         .thenReturn(
@@ -94,7 +95,10 @@ class PortfolioNewsCollectionServiceTest {
     assertThat(service.collect(target).sources())
         .extracting(PortfolioNewsCollection.Source::url)
         .containsExactly(fresh);
-    verify(search, times(2)).searchForEvidence(eq(target), any(), anyList());
+    verify(search).searchForEvidence(eq(target), any(), eq(List.of(old)));
+    verify(search)
+        .searchForEvidence(
+            eq(target), any(), eq(List.of(unavailable)), eq(List.of(old, unavailable)));
     verify(search, never()).search(any(), any());
     verifyNoMoreInteractions(search);
   }
@@ -191,7 +195,7 @@ class PortfolioNewsCollectionServiceTest {
     var fresh = "https://press.example/fresh-story";
     when(repository.claim(anyString(), any(), anyInt())).thenReturn(Optional.of(UUID.randomUUID()));
     when(search.search(eq(second), any())).thenReturn(List.of());
-    when(search.searchForEvidence(eq(second), any(), eq(List.of())))
+    when(search.searchForEvidence(eq(second), any(), eq(List.of()), eq(List.of())))
         .thenReturn(found ? List.of(fresh) : List.of());
     if (found) {
       when(documents.fetchAll(List.of(fresh)))
@@ -212,7 +216,7 @@ class PortfolioNewsCollectionServiceTest {
       verifyNoInteractions(documents);
     }
     verify(search).search(eq(second), any());
-    verify(search).searchForEvidence(eq(second), any(), eq(List.of()));
+    verify(search).searchForEvidence(eq(second), any(), eq(List.of()), eq(List.of()));
     verify(repository, times(2)).claim(anyString(), any(), anyInt());
     verifyNoMoreInteractions(search);
   }

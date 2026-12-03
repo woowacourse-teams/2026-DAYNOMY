@@ -235,7 +235,8 @@ class PortfolioNewsSearchClientTest {
     var body = mapper.readTree(request.getBody().readUtf8());
     assertThat(body.path("instructions").asText()).contains("독립 언론의 취재 보도를 우선", "보조 근거");
     assertThat(body.path("tools").get(0).path("filters").path("allowed_domains").toString())
-        .contains("reuters.com", "yna.co.kr");
+        .contains("yna.co.kr", "techcrunch.com", "arstechnica.com")
+        .doesNotContain("apnews.com", "bloomberg.com");
     assertThat(body.path("max_tool_calls").asInt()).isEqualTo(4);
     assertThat(body.path("reasoning").path("effort").asText()).isEqualTo("low");
     assertThat(body.path("max_output_tokens").asInt()).isEqualTo(3000);
@@ -367,6 +368,51 @@ class PortfolioNewsSearchClientTest {
                     urls,
                     mapper.writeValueAsString(Map.of("urls", urls)))));
     assertThat(client.search(target, date)).containsExactlyElementsOf(urls);
+  }
+
+  @Test
+  void emptyInitialSearchCanExpandBeyondPreferredPublishers() throws Exception {
+    var url = "https://www.reuters.com/technology/verified-article-2026-11-25";
+    server.enqueue(
+        new MockResponse()
+            .setBody(
+                response(
+                    "completed",
+                    true,
+                    "completed",
+                    List.of(url),
+                    mapper.writeValueAsString(Map.of("urls", List.of(url))))));
+    assertThat(client.searchForEvidence(target, date, List.of())).containsExactly(url);
+    var request = mapper.readTree(server.takeRequest(1, TimeUnit.SECONDS).getBody().readUtf8());
+    assertThat(request.path("tools").get(0).path("filters").path("allowed_domains").toString())
+        .contains("reuters.com", "apnews.com", "yna.co.kr", "techcrunch.com");
+  }
+
+  @Test
+  void evidenceRecoveryExcludesFailedHostWhileRetainingPriorArticleExclusions() throws Exception {
+    var failed = "https://apnews.com/article/failed-story";
+    var previous = "https://techcrunch.com/2026/11/25/old-story";
+    var fresh = "https://techcrunch.com/2026/11/25/new-story";
+    server.enqueue(
+        new MockResponse()
+            .setBody(
+                response(
+                    "completed",
+                    true,
+                    "completed",
+                    List.of(failed, previous, fresh),
+                    mapper.writeValueAsString(Map.of("urls", List.of(failed, previous, fresh))))));
+    assertThat(client.searchForEvidence(target, date, List.of(failed), List.of(previous)))
+        .containsExactly(fresh);
+    var request = mapper.readTree(server.takeRequest(1, TimeUnit.SECONDS).getBody().readUtf8());
+    var domains = request.path("tools").get(0).path("filters").path("allowed_domains").toString();
+    assertThat(domains)
+        .contains("techcrunch.com", "arstechnica.com", "theverge.com")
+        .doesNotContain("apnews.com");
+    var input = mapper.readTree(request.path("input").asText());
+    assertThat(input.path("excludedHosts").toString()).contains("apnews.com");
+    assertThat(input.path("excludedUrls").toString()).contains(previous);
+    assertThat(input.path("previousCandidateFailures").toString()).contains("NO_USABLE_EVENT");
   }
 
   @Test

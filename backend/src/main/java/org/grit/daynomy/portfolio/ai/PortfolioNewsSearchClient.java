@@ -36,6 +36,9 @@ public class PortfolioNewsSearchClient {
           "wsj.com",
           "bloomberg.com",
           "theguardian.com",
+          "techcrunch.com",
+          "arstechnica.com",
+          "theverge.com",
           "yna.co.kr",
           "hankyung.com",
           "newsis.com",
@@ -44,6 +47,20 @@ public class PortfolioNewsSearchClient {
           "etnews.com",
           "koreaherald.com",
           "koreatimes.co.kr");
+  // 원문을 직접 읽을 수 있었던 취재 매체부터 검색한다. 복구 시에는 전체 출처로 범위를 넓힌다.
+  private static final List<String> PREFERRED_NEWS_DOMAINS =
+      NEWS_DOMAINS.stream()
+          .filter(
+              domain ->
+                  !Set.of(
+                          "reuters.com",
+                          "apnews.com",
+                          "cnbc.com",
+                          "ft.com",
+                          "wsj.com",
+                          "bloomberg.com")
+                      .contains(domain))
+          .toList();
   private static final ObjectMapper MAPPER = new ObjectMapper();
   private final RestClient client;
   private final String apiKey;
@@ -68,7 +85,15 @@ public class PortfolioNewsSearchClient {
 
   public List<String> searchForEvidence(
       PortfolioNewsTarget target, LocalDate today, List<String> usedUrls) {
-    return search(target, today, false, List.of(), usedUrls, List.of("NO_USABLE_EVENT"));
+    return searchForEvidence(target, today, List.of(), usedUrls);
+  }
+
+  public List<String> searchForEvidence(
+      PortfolioNewsTarget target,
+      LocalDate today,
+      List<String> unavailableUrls,
+      List<String> usedUrls) {
+    return search(target, today, false, unavailableUrls, usedUrls, List.of("NO_USABLE_EVENT"));
   }
 
   public List<String> searchIdentity(PortfolioNewsTarget target, LocalDate today) {
@@ -120,6 +145,10 @@ public class PortfolioNewsSearchClient {
             .filter(this::isArticleUrl)
             .map(this::normalize)
             .collect(Collectors.toSet());
+    var domains =
+        unavailableUrls.isEmpty() && usedUrls.isEmpty() && rejectionReasons.isEmpty()
+            ? PREFERRED_NEWS_DOMAINS
+            : NEWS_DOMAINS;
     var schema =
         Map.of(
             "type",
@@ -151,7 +180,7 @@ public class PortfolioNewsSearchClient {
                             "filters",
                             Map.of(
                                 "allowed_domains",
-                                NEWS_DOMAINS.stream()
+                                domains.stream()
                                     .filter(
                                         domain ->
                                             excludedHosts.stream()

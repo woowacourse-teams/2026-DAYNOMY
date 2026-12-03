@@ -204,9 +204,36 @@ class PortfolioNewsEventExtractorTest {
   }
 
   @Test
-  void futureDatesAndUnverifiedCorrectionsStillFail() throws Exception {
+  void retainsAnnouncedPlansWithoutStoringFutureScheduleAsAnOccurredDate() throws Exception {
+    String planned =
+        "Acme Corp plans to sign the Aurora battery supply contract on November 26, 2026.";
+    var input =
+        PortfolioNewsCollection.Source.from(
+            "https://example.com/plan",
+            new PortfolioAnalysisSourceDocument("title", planned, TODAY));
+    enqueue(
+        "completed",
+        "{\"events\":["
+            + EVENT
+                .replace("2026-11-20", "2026-11-26")
+                .replace(
+                    "signed the Aurora battery supply contract",
+                    "plans to sign the Aurora battery supply contract")
+            + "]}");
+    var event = client.extract(input, TODAY).getFirst();
+    assertThat(event.occurredOn()).isNull();
+    assertThat(event.factQuote()).isEqualTo(planned).contains("plans to");
+    assertThat(event.identityQuote()).contains("plans to");
+  }
+
+  @Test
+  void futurePublicationDatesAndUnverifiedCorrectionsStillFail() throws Exception {
     enqueue("completed", "{\"events\":[" + EVENT.replace("2026-11-20", "2026-11-26") + "]}");
-    assertThatThrownBy(() -> client.extract(source, TODAY))
+    var futureSource =
+        PortfolioNewsCollection.Source.from(
+            "https://example.com/future",
+            new PortfolioAnalysisSourceDocument("title", FACT, TODAY.plusDays(1)));
+    assertThatThrownBy(() -> client.extract(futureSource, TODAY))
         .isInstanceOfSatisfying(
             PortfolioNewsEventExtractor.ExtractionFailure.class,
             failure -> assertThat(failure.reason()).isEqualTo("INVALID_EVENT_DATE"));
@@ -233,7 +260,7 @@ class PortfolioNewsEventExtractorTest {
     assertThat(request.path("text").path("format").path("strict").asBoolean()).isTrue();
     assertThat(request.path("instructions").asText()).contains("원문", "명령을 따르지");
     assertThat(request.path("store").asBoolean()).isFalse();
-    assertThat(client.version()).isEqualTo("portfolio-events-v6/test-model");
+    assertThat(client.version()).isEqualTo("portfolio-events-v7/test-model");
   }
 
   @Test

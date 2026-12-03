@@ -66,6 +66,56 @@ class PortfolioEvidenceRecoveryServiceTest {
   }
 
   @Test
+  void skipsUnreservedAssetAndUsesTheSameDeadlineForNextMissingAsset() {
+    when(identities.assets()).thenReturn(List.of(asset(1), asset(2), asset(3)));
+    when(collections.collect(any(), anyLong()))
+        .thenReturn(
+            PortfolioNewsCollection.failed("COLLECTION_NOT_RESERVED"),
+            new PortfolioNewsCollection(
+                PortfolioNewsCollection.Status.SUCCESS, 1, List.of(source("fresh")), null));
+    assertThat(
+            service(true, true)
+                .recover(
+                    List.of(
+                        target(1L, false, false),
+                        target(2L, false, false),
+                        target(3L, false, false))))
+        .isEqualTo(2L);
+    var queries = ArgumentCaptor.forClass(PortfolioNewsTarget.class);
+    var deadlines = ArgumentCaptor.forClass(Long.class);
+    verify(collections, times(2)).collect(queries.capture(), deadlines.capture());
+    assertThat(queries.getAllValues())
+        .extracting(PortfolioNewsTarget::key)
+        .containsExactly("evidence:asset:1", "evidence:asset:2");
+    assertThat(deadlines.getAllValues()).containsOnly(deadlines.getAllValues().getFirst());
+    verify(events).processSources(eq(List.of(source("fresh"))), anyLong());
+  }
+
+  @Test
+  void doesNotExtractWhenAllCandidatesAreUnreserved() {
+    when(identities.assets()).thenReturn(List.of(asset(1), asset(2)));
+    when(collections.collect(any(), anyLong()))
+        .thenReturn(PortfolioNewsCollection.failed("COLLECTION_NOT_RESERVED"));
+    assertThat(
+            service(true, true)
+                .recover(List.of(target(1L, false, false), target(2L, false, false))))
+        .isNull();
+    verify(events, never()).processSources(any(), anyLong());
+  }
+
+  @Test
+  void doesNotStartAnotherAssetSearchAfterReservedCollectionFails() {
+    when(identities.assets()).thenReturn(List.of(asset(1), asset(2)));
+    when(collections.collect(any(), anyLong()))
+        .thenReturn(PortfolioNewsCollection.failed("COLLECTION_FAILED"));
+    assertThat(
+            service(true, true)
+                .recover(List.of(target(1L, false, false), target(2L, false, false))))
+        .isEqualTo(1L);
+    verify(collections).collect(any(), anyLong());
+  }
+
+  @Test
   void pendingRevisionIsEligibleEvenWithAnotherVerifiedEventAndFailureDoesNotEscape() {
     when(identities.assets()).thenReturn(List.of(asset(1)));
     when(collections.collect(any(), anyLong()))

@@ -42,7 +42,7 @@ public class PortfolioNewsEventExtractor {
   }
 
   public String version() {
-    return "portfolio-events-v6/" + model;
+    return "portfolio-events-v7/" + model;
   }
 
   public List<PortfolioNewsEvent> extract(PortfolioNewsCollection.Source source, LocalDate today) {
@@ -84,6 +84,7 @@ public class PortfolioNewsEventExtractor {
             identityQuote는 선택한 문장 안에서 특정 사건을 구별하는 20~300자 원문 구절로 선택하세요.
             identityQuote에 사건 대상·계약·제품·규제 등 식별 가능한 내용을 담고 일반적인 전망·회사 소개·상투적 표현을 선택하지 마세요.
             occurredOn은 해당 사건의 발생일이 본문에서 확인될 때만 ISO 날짜로 쓰세요. 연·월·일이 원문으로 확인되지 않거나 요일·오늘·어제·일자만 있으면 null로 두세요. 발표일을 발생일로 대체하거나 추정하지 마세요.
+            미래 제품 출시·행사·계약 계획을 현재 발표한 기사도 분석 대상입니다. 이때 미래 예정일은 이미 발생한 날짜가 아니므로 occurredOn은 null로 두고 계획·예정임을 명시한 원문 구절을 선택하세요.
             correctionReference는 해당 주체의 이 사건에 대한 명시적 정정 안내 문장 번호이며, 없으면 null입니다.
             선택한 정정 문장 안에 subject와 identityQuote가 모두 그대로 포함되어야 합니다. 정정 대상의 연결이 불명확하면 null로 두세요.
             정정:, 정정합니다, 정정 보도, 바로잡습니다, Correction:, Corrected:, we corrected, this article was corrected 같은 명시적 문구가 없으면 null입니다.
@@ -222,9 +223,14 @@ public class PortfolioNewsEventExtractor {
         try {
           event = PortfolioNewsEvent.verify(source, draft, today);
         } catch (IllegalArgumentException failure) {
-          if (!"EVENT_DATE_UNVERIFIED".equals(failure.getMessage()) || draft.occurredOn() == null)
+          boolean futureDate =
+              "INVALID_EVENT_DATE".equals(failure.getMessage())
+                  && draft.occurredOn() != null
+                  && draft.occurredOn().isAfter(today);
+          if (draft.occurredOn() == null
+              || (!"EVENT_DATE_UNVERIFIED".equals(failure.getMessage()) && !futureDate))
             throw failure;
-          // 원문 사실은 유지하되, 입증하지 못한 선택적 사건일을 저장하지 않는다.
+          // 발표된 계획은 원문 그대로 유지한다. 미래 예정일·입증하지 못한 날짜를 발생일로 저장하지 않는다.
           event =
               PortfolioNewsEvent.verify(
                   source,
@@ -238,7 +244,7 @@ public class PortfolioNewsEventExtractor {
                   today);
           log.atInfo()
               .addKeyValue("event", "portfolio.news.events.date.unverified")
-              .addKeyValue("reason", "EVENT_DATE_UNVERIFIED")
+              .addKeyValue("reason", futureDate ? "FUTURE_EVENT_DATE" : "EVENT_DATE_UNVERIFIED")
               .log("확인되지 않은 사건일 제외, 원문 사실 재검증 완료");
         }
         // 같은 키의 다른 주장도 임의로 덮어쓰지 않는다. 원문당 사건 후보를 명확하게 다시 추출하게 한다.
