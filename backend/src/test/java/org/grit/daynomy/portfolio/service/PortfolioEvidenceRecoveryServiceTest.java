@@ -47,7 +47,7 @@ class PortfolioEvidenceRecoveryServiceTest {
         .isEqualTo(1L);
     var query = ArgumentCaptor.forClass(PortfolioNewsTarget.class);
     verify(collections).collect(query.capture(), anyLong());
-    assertThat(query.getValue().key()).isEqualTo("asset:1");
+    assertThat(query.getValue().key()).isEqualTo("evidence:asset:1");
     assertThat(query.getValue().query()).contains("Acme1", "주요 사건 및 정정");
     verify(events).processSources(eq(sources.subList(0, 2)), anyLong());
     verify(identities)

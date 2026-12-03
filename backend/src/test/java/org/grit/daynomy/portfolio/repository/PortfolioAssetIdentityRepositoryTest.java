@@ -11,6 +11,8 @@ import org.grit.daynomy.member.domain.Member;
 import org.grit.daynomy.portfolio.domain.*;
 import org.grit.daynomy.support.SharedDatabaseTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
@@ -130,13 +132,14 @@ class PortfolioAssetIdentityRepositoryTest extends SharedDatabaseTest {
         NOW.plusSeconds(24 * 3600 + 1));
   }
 
-  @Test
-  void recoveredSourceRetainsAssetCandidateProvenanceWithoutAutoMatchingIt() {
+  @ParameterizedTest
+  @ValueSource(strings = {"recovery:asset:", "evidence:asset:", "recovery:evidence:asset:"})
+  void recoveredSourceRetainsAssetCandidateProvenanceWithoutAutoMatchingIt(String prefix) {
     var asset = asset("NVIDIA Corporation", "NVDA");
     hold(asset);
     em.flush();
     var result = source("https://press.example/recovered-event");
-    var run = collections.claim("recovery:asset:" + asset.getId(), NOW, 18).orElseThrow();
+    var run = collections.claim(prefix + asset.getId(), NOW, 18).orElseThrow();
     collections.complete(run, result, NOW);
     var source = result.sources().getFirst();
     var extraction = events.claim(source.key(), "v1", NOW, 18).orElseThrow();

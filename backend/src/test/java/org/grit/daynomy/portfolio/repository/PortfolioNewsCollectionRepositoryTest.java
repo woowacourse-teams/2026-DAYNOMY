@@ -50,6 +50,21 @@ class PortfolioNewsCollectionRepositoryTest extends SharedDatabaseTest {
   }
 
   @Test
+  void evidenceRecoveryAfterCollectionKeepsItsOwnCooldownAndSharedBudget() {
+    var initial = repository.claim("asset:123", NOW, 18).orElseThrow();
+    repository.complete(initial, collected("unusable-event"), NOW);
+    assertThat(repository.claim("asset:123", NOW.plusSeconds(1), 18)).isEmpty();
+    assertThat(repository.claim("evidence:asset:123", NOW.plusSeconds(1), 1)).isEmpty();
+    var recovery = repository.claim("evidence:asset:123", NOW.plusSeconds(1), 18).orElseThrow();
+    assertThat(repository.claim("evidence:asset:456", NOW.plusSeconds(2), 18)).isEmpty();
+    repository.complete(
+        recovery, PortfolioNewsCollection.failed("NO_USABLE_EVENT"), NOW.plusSeconds(2));
+    assertThat(repository.claim("evidence:asset:123", NOW.plusSeconds(30), 18)).isEmpty();
+    assertThat(repository.claim("evidence:asset:456", NOW.plusSeconds(30), 2)).isEmpty();
+    assertThat(repository.claim("evidence:asset:123", NOW.plusSeconds(3602), 18)).isPresent();
+  }
+
+  @Test
   void heldAssetsAreSharedAndOlderTargetsGetTheirTurnAfterMacroTargets() {
     var asset =
         entityManager.persist(

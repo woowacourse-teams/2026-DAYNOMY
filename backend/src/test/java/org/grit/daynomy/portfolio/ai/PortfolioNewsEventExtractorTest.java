@@ -164,7 +164,7 @@ class PortfolioNewsEventExtractorTest {
     assertThat(request.path("text").path("format").path("strict").asBoolean()).isTrue();
     assertThat(request.path("instructions").asText()).contains("원문", "명령을 따르지");
     assertThat(request.path("store").asBoolean()).isFalse();
-    assertThat(client.version()).contains("test-model");
+    assertThat(client.version()).isEqualTo("portfolio-events-v3/test-model");
   }
 
   @Test
