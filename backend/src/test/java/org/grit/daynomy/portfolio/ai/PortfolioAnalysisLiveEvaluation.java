@@ -138,10 +138,29 @@ public final class PortfolioAnalysisLiveEvaluation {
                               + asset.market()
                               + ") 기업 주요 뉴스"));
               var extractionFailures = new ArrayList<String>();
+              var sourceStages = new ArrayList<Map<String, Object>>();
               for (var source : collected.sources().stream().limit(2).toList()) {
+                var stage = new LinkedHashMap<String, Object>();
+                stage.put("url", source.url());
+                stage.put("bodyCharacters", source.body().length());
+                stage.put("publishedOn", Objects.toString(source.publishedOn(), "UNKNOWN"));
+                stage.put("bodyTruncated", source.bodyTruncated());
+                var identities = new ArrayList<Map<String, Object>>();
+                stage.put("identities", identities);
+                sourceStages.add(stage);
                 try {
-                  for (var event : extractor.extract(source, today)) {
+                  var events = extractor.extract(source, today);
+                  stage.put("extractedEvents", events.size());
+                  stage.put("outcome", events.isEmpty() ? "NO_EXTRACTED_EVENT" : "EXTRACTED");
+                  for (var event : events) {
                     var match = PortfolioAssetIdentity.match(event.subject(), assets);
+                    identities.add(
+                        Map.of(
+                            "subject", event.subject(),
+                            "kind", event.kind().name(),
+                            "identityStatus", match.kind(),
+                            "assetId", Objects.toString(match.assetId(), "UNMATCHED"),
+                            "occurredOn", Objects.toString(event.occurredOn(), "UNKNOWN")));
                     if (match.assetId() == null && event.kind() != PortfolioNewsEvent.Kind.MACRO)
                       continue;
                     var proof =
@@ -170,9 +189,21 @@ public final class PortfolioAnalysisLiveEvaluation {
                   }
                 } catch (RuntimeException failure) {
                   extractionFailures.add(failure.getClass().getSimpleName());
+                  stage.put("outcome", "EXTRACTION_FAILED");
+                  stage.put("errorType", failure.getClass().getSimpleName());
                 }
               }
+              var selection = PortfolioNewsEvidence.select(List.of(asset.id()), candidates, today);
+              var selectedGroup = selection.assets().get(asset.id());
               return Map.of(
+                  "sourceStages",
+                  sourceStages,
+                  "selectedDirectEvents",
+                  selectedGroup.events().size(),
+                  "selectedMacroEvents",
+                  selection.macro().events().size(),
+                  "undatedSources",
+                  selectedGroup.undatedSources(),
                   "collectionRuns",
                   runs,
                   "readableUrls",
@@ -339,6 +370,9 @@ public final class PortfolioAnalysisLiveEvaluation {
           ? "ANALYZED_REQUIRES_REVIEW"
           : "PARTIAL_REQUIRES_REVIEW";
     }
+    if (result instanceof Map<?, ?> preparation
+        && preparation.get("selectedDirectEvents") instanceof Number selected)
+      return selected.intValue() > 0 ? "PREPARED_REQUIRES_REVIEW" : "NO_SELECTED_EVIDENCE";
     if (result instanceof Map<?, ?> preparation
         && preparation.get("matchedEvents") instanceof Number count)
       return count.intValue() > 0 ? "PREPARED_REQUIRES_REVIEW" : "NO_MATCHED_EVIDENCE";

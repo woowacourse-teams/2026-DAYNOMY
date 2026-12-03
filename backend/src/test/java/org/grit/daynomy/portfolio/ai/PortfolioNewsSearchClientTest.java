@@ -40,6 +40,94 @@ class PortfolioNewsSearchClientTest {
     server.shutdown();
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"citation", "open_page", "find_in_page", "later_search"})
+  void gathersVerifiedMetadataAcrossTheWholeResponseBeforeRejectingMissingSources(String form)
+      throws Exception {
+    var url = "https://press.example/verified-article";
+    var root =
+        (ObjectNode)
+            mapper.readTree(
+                response(
+                    "completed",
+                    true,
+                    "completed",
+                    List.of(),
+                    mapper.writeValueAsString(Map.of("urls", List.of(url)))));
+    var output = (com.fasterxml.jackson.databind.node.ArrayNode) root.path("output");
+    ((ObjectNode) output.get(0).path("action")).remove("sources");
+    if (form.equals("citation")) {
+      ((ObjectNode) output.get(1).path("content").get(0))
+          .putArray("annotations")
+          .addObject()
+          .put("type", "url_citation")
+          .put("url", url)
+          .put("title", "Article")
+          .put("start_index", 0)
+          .put("end_index", 10);
+    } else {
+      var action =
+          output
+              .addObject()
+              .put("type", "web_search_call")
+              .put("status", "completed")
+              .putObject("action")
+              .put("type", form.equals("later_search") ? "search" : form);
+      if (form.equals("later_search"))
+        action.putArray("sources").addObject().put("type", "url").put("url", url);
+      else action.put("url", url);
+    }
+    server.enqueue(new MockResponse().setBody(root.toString()));
+    assertThat(client.search(target, date)).containsExactly(url);
+    // 새 메타데이터 경로도 실패 호스트 제외 규칙을 우회하지 않는다.
+    server.enqueue(new MockResponse().setBody(root.toString()));
+    assertThatThrownBy(() -> client.searchAlternative(target, date, List.of(url), List.of(url)))
+        .isInstanceOf(BusinessException.class);
+  }
+
+  @Test
+  void unrelatedAnnotationsCannotAuthenticateAnInventedUrl() throws Exception {
+    var url = "https://press.example/unverified";
+    var root =
+        mapper.readTree(
+            response(
+                "completed",
+                true,
+                "completed",
+                List.of(),
+                mapper.writeValueAsString(Map.of("urls", List.of(url)))));
+    ((ObjectNode) root.path("output").get(1).path("content").get(0))
+        .putArray("annotations")
+        .addObject()
+        .put("type", "file_citation")
+        .put("url", url);
+    server.enqueue(new MockResponse().setBody(root.toString()));
+    assertThatThrownBy(() -> client.search(target, date))
+        .isInstanceOf(PortfolioNewsSearchClient.CandidatesRejected.class);
+  }
+
+  @Test
+  void failedPageOpenDoesNotAuthenticateItsUrl() throws Exception {
+    var url = "https://press.example/unverified";
+    var root =
+        mapper.readTree(
+            response(
+                "completed",
+                true,
+                "completed",
+                List.of(),
+                mapper.writeValueAsString(Map.of("urls", List.of(url)))));
+    ((com.fasterxml.jackson.databind.node.ArrayNode) root.path("output"))
+        .addObject()
+        .put("type", "web_search_call")
+        .put("status", "failed")
+        .putObject("action")
+        .put("type", "open_page")
+        .put("url", url);
+    server.enqueue(new MockResponse().setBody(root.toString()));
+    assertThatThrownBy(() -> client.search(target, date)).isInstanceOf(BusinessException.class);
+  }
+
   @Test
   void rejectedCandidatesExposeSafeReasonsAndRecoveryKeepsOriginalValidation() throws Exception {
     server.enqueue(

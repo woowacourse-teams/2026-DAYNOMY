@@ -201,19 +201,24 @@ public class PortfolioNewsSearchClient {
         throw invalidResponse("INCOMPLETE_RESPONSE");
       var consulted = new LinkedHashSet<String>();
       boolean searched = false;
+      boolean sourceListPresent = false;
       String output = null;
       for (var item : root.path("output")) {
         if ("web_search_call".equals(item.path("type").asText())) {
           if (!"completed".equals(item.path("status").asText()))
             throw invalidResponse("SEARCH_NOT_COMPLETED");
-          if ("search".equals(item.path("action").path("type").asText())) {
-            if (!item.path("action").path("sources").isArray())
-              throw invalidResponse("MISSING_SEARCH_SOURCES");
+          var action = item.path("action");
+          String actionType = action.path("type").asText();
+          if ("search".equals(actionType)) {
             searched = true;
+            sourceListPresent |= action.path("sources").isArray();
           }
-          for (var source : item.path("action").path("sources")) {
+          if ("open_page".equals(actionType) || "find_in_page".equals(actionType)) {
+            addConsulted(consulted, action.path("url").asText(""));
+          }
+          for (var source : action.path("sources")) {
             String url = source.path("url").asText("");
-            if (isArticleUrl(url)) consulted.add(normalize(url));
+            addConsulted(consulted, url);
           }
         }
         if ("message".equals(item.path("type").asText())) {
@@ -223,11 +228,19 @@ public class PortfolioNewsSearchClient {
             if ("output_text".equals(content.path("type").asText())) {
               if (output != null) throw invalidResponse("MULTIPLE_OUTPUTS");
               output = content.path("text").asText();
+              for (var annotation : content.path("annotations")) {
+                if ("url_citation".equals(annotation.path("type").asText())) {
+                  addConsulted(consulted, annotation.path("url").asText(""));
+                }
+              }
             }
           }
         }
       }
       if (!searched) throw invalidResponse("MISSING_SEARCH");
+      // sources는 선택 필드다. 모든 완료된 동작과 인용을 확인한 뒤 출처 유무를 판단한다.
+      if (!sourceListPresent && consulted.isEmpty())
+        throw invalidResponse("MISSING_SEARCH_SOURCES");
       if (output == null) throw invalidResponse("MISSING_OUTPUT");
       JsonNode parsed = MAPPER.readTree(output);
       if (parsed == null) throw invalidResponse("EMPTY_OUTPUT");
@@ -269,6 +282,10 @@ public class PortfolioNewsSearchClient {
     } catch (JsonProcessingException exception) {
       throw invalidResponse("INVALID_JSON");
     }
+  }
+
+  private void addConsulted(Set<String> consulted, String url) {
+    if (isArticleUrl(url)) consulted.add(normalize(url));
   }
 
   private boolean isArticleUrl(String value) {

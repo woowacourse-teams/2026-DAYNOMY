@@ -60,6 +60,56 @@ class PortfolioAnalysisDocumentClientTest {
   }
 
   @Test
+  void selectsNewsBodyInsteadOfThePrecedingArticleSummary() throws Exception {
+    try (var client = new PortfolioAnalysisDocumentClient()) {
+      var document =
+          client.parse(
+              """
+          <title>Company news</title>
+          <article class="story-summary">Short summary without supporting facts.</article>
+          <article class="article-wrap01"><p>Acme announced that its new supply contract was cancelled.</p></article>
+          <aside><article class="article-wrap01">Unrelated recommendation.</article></aside>
+          """);
+      assertThat(document.body())
+          .isEqualTo("Acme announced that its new supply contract was cancelled.");
+    }
+  }
+
+  @Test
+  void selectsExplicitArticleBodyOutsideTheFirstTitleOnlyMain() throws Exception {
+    try (var client = new PortfolioAnalysisDocumentClient()) {
+      var document =
+          client.parse(
+              """
+          <title>Company announcement</title>
+          <meta property="article:published_time" content="2026-11-24T15:42:52+09:00">
+          <main class="view">Company announcement Published: 2026-11-24 Link copied!</main>
+          <main class="layout"><article class="editor">Reporter profile</article>
+          <article id="articleText" class="article-body"><p>Acme reported higher revenue and improved operating profitability.</p></article>
+          <aside><article class="article-body">Related company speculation.</article></aside></main>
+          """);
+      assertThat(document.body())
+          .isEqualTo("Acme reported higher revenue and improved operating profitability.");
+      assertThat(document.publishedOn()).isEqualTo(LocalDate.of(2026, 11, 24));
+    }
+  }
+
+  @Test
+  void explicitArticleSearchStillExcludesHiddenNavigationAndRelatedContent() throws Exception {
+    try (var client = new PortfolioAnalysisDocumentClient()) {
+      var document =
+          client.parse(
+              """
+          <nav><div class="article-body">Navigation.</div></nav>
+          <div hidden><div class="article-body">Hidden.</div></div>
+          <div class="related"><div class="article-body">Related.</div></div>
+          <main>Title only</main><div itemprop="articleBody">Verified company facts.</div>
+          """);
+      assertThat(document.body()).isEqualTo("Verified company facts.");
+    }
+  }
+
+  @Test
   void logsTimeoutAndDoesNotRetryTheSameSource() throws Exception {
     var logger =
         (ch.qos.logback.classic.Logger)

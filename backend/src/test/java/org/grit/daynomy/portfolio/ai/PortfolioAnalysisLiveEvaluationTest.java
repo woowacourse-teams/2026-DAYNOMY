@@ -10,6 +10,18 @@ import org.junit.jupiter.api.Test;
 
 class PortfolioAnalysisLiveEvaluationTest {
   @Test
+  void matchedButUnselectedEventsAreNotReadyForAnalysis() {
+    assertThat(
+            PortfolioAnalysisLiveEvaluation.classify(
+                Map.of("matchedEvents", 2, "selectedDirectEvents", 0)))
+        .isEqualTo("NO_SELECTED_EVIDENCE");
+    assertThat(
+            PortfolioAnalysisLiveEvaluation.classify(
+                Map.of("matchedEvents", 2, "selectedDirectEvents", 1)))
+        .isEqualTo("PREPARED_REQUIRES_REVIEW");
+  }
+
+  @Test
   void emptyAndUnsupportedResultsAreNotSuccessfulFastAnalyses() {
     assertThat(PortfolioAnalysisLiveEvaluation.classify(result(List.of())))
         .isEqualTo("INSUFFICIENT_EVIDENCE");
