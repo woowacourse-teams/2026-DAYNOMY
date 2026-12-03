@@ -1,0 +1,78 @@
+name: k6 포트폴리오 API 부하 테스트
+
+on:
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: '측정할 포트폴리오 API'
+        required: true
+        type: choice
+        default: portfolio-get
+        options:
+          - portfolio-get
+          - portfolio-calculate
+          - portfolio-performance
+          - portfolio-transaction-v2
+      profile:
+        description: '부하 수준. 실행 시간과 VU는 자동 설정'
+        required: true
+        type: choice
+        default: '100 RPS (초당 100건)'
+        options:
+          - '빠른 확인 (Smoke, 시나리오별 설정)'
+          - '1 RPS (초당 1건)'
+          - '10 RPS (초당 10건)'
+          - '20 RPS (초당 20건)'
+          - '50 RPS (초당 50건)'
+          - '100 RPS (초당 100건)'
+          - '200 RPS (초당 200건)'
+          - '300 RPS (초당 300건)'
+          - '500 RPS (초당 500건)'
+      custom_rps:
+        description: '직접 입력할 초당 요청 수. 0이면 위 부하 수준 사용'
+        required: false
+        type: number
+        default: 0
+      trade_months_ago:
+        description: '포트폴리오 거래 API의 거래일 개월 수'
+        required: false
+        type: choice
+        default: '1'
+        options:
+          - '0'
+          - '1'
+          - '6'
+      performance_months:
+        description: '수익률 API의 조회 기간'
+        required: false
+        type: choice
+        default: '1'
+        options:
+          - '1'
+          - '6'
+          - '12'
+      confirm_write:
+        description: '계산·거래 시나리오 실행 동의'
+        required: true
+        type: boolean
+        default: false
+      run_label:
+        description: '선택 입력. 영문·숫자·_·-만 허용, 비우면 GitHub 실행 ID 사용'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  load-test:
+    uses: ./.github/workflows/k6-dev.yml
+    with:
+      scenario: ${{ inputs.scenario }}
+      profile: ${{ inputs.profile }}
+      custom_rps: ${{ inputs.custom_rps }}
+      trade_months_ago: ${{ inputs.trade_months_ago }}
+      performance_months: ${{ inputs.performance_months }}
+      confirm_write: ${{ inputs.confirm_write }}
+      run_label: ${{ inputs.run_label }}
+    secrets: inherit

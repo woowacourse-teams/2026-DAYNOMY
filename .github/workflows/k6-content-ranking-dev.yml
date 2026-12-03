@@ -1,0 +1,48 @@
+name: k6 콘텐츠 인기 랭킹 부하 테스트
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: '부하 수준. 실행 시간과 VU는 자동 설정'
+        required: true
+        type: choice
+        default: '100 RPS (초당 100건)'
+        options:
+          - '빠른 확인 (Smoke, 시나리오별 설정)'
+          - '1 RPS (초당 1건)'
+          - '10 RPS (초당 10건)'
+          - '20 RPS (초당 20건)'
+          - '50 RPS (초당 50건)'
+          - '100 RPS (초당 100건)'
+          - '200 RPS (초당 200건)'
+          - '300 RPS (초당 300건)'
+          - '500 RPS (초당 500건)'
+      custom_rps:
+        description: '직접 입력할 초당 요청 수. 0이면 위 부하 수준 사용'
+        required: false
+        type: number
+        default: 0
+      period_days:
+        description: '콘텐츠 인기 집계 기간(1~30일)'
+        required: true
+        type: number
+        default: 7
+      run_label:
+        description: '선택 입력. 영문·숫자·_·-만 허용, 비우면 GitHub 실행 ID 사용'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  load-test:
+    uses: ./.github/workflows/k6-dev.yml
+    with:
+      scenario: news-content-rankings
+      profile: ${{ inputs.profile }}
+      custom_rps: ${{ inputs.custom_rps }}
+      period_days: ${{ inputs.period_days }}
+      run_label: ${{ inputs.run_label }}
+    secrets: inherit

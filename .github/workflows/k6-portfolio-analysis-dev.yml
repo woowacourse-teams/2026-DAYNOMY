@@ -1,0 +1,70 @@
+name: k6 포트폴리오 분석 부하 테스트
+
+on:
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: '측정할 포트폴리오 분석 버전'
+        required: true
+        type: choice
+        default: portfolio-analysis-v2
+        options:
+          - portfolio-analysis-v1
+          - portfolio-analysis-v2
+      profile:
+        description: '분석 시나리오가 지원하는 부하 수준'
+        required: true
+        type: choice
+        default: '10 RPS (초당 10건)'
+        options:
+          - '1 RPS (초당 1건)'
+          - '10 RPS (초당 10건)'
+          - '20 RPS (초당 20건)'
+      custom_rps:
+        description: '직접 입력할 1~20 RPS. 0이면 위 부하 수준 사용'
+        required: false
+        type: number
+        default: 0
+      variant:
+        description: '분석 CASE'
+        required: true
+        type: choice
+        default: B1
+        options:
+          - B1
+          - B2
+          - B3
+          - B4
+      api_mode:
+        description: '외부 API 모드'
+        required: true
+        type: choice
+        default: fake
+        options:
+          - fake
+          - real
+      confirm_write:
+        description: '분석 작업 생성 동의. 체크하지 않으면 실행 전에 중단'
+        required: true
+        type: boolean
+        default: false
+      run_label:
+        description: '선택 입력. 영문·숫자·_·-만 허용, 비우면 GitHub 실행 ID 사용'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  load-test:
+    uses: ./.github/workflows/k6-dev.yml
+    with:
+      scenario: ${{ inputs.scenario }}
+      profile: ${{ inputs.profile }}
+      custom_rps: ${{ inputs.custom_rps }}
+      variant: ${{ inputs.variant }}
+      api_mode: ${{ inputs.api_mode }}
+      confirm_write: ${{ inputs.confirm_write }}
+      run_label: ${{ inputs.run_label }}
+    secrets: inherit

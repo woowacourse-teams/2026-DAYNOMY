@@ -35,30 +35,17 @@ WHERE content_type = 'ASSET_CONTENT'
 
 ## GitHub Actions 실행
 
-`Actions → k6 development smoke test → Run workflow`에서 다음 값을 입력한다.
+`Actions → k6 쓰기 API 부하 테스트 → Run workflow`에서 다음 값을 선택한다.
+새 수동 workflow를 `dev` 브랜치에 반영한 뒤 Actions에서 `dev`를 선택해 실행한다.
 
-script:
+- `scenario`: `content-interaction-create`
+- `profile`: 한국어 설명이 표시된 부하 수준
+- `custom_rps`: 목록에 없는 RPS를 직접 입력할 때만 지정, 기본값 `0`
+- `target`: 테스트할 콘텐츠 ID
+- `confirm_write`: 체크
+- `run_label`: 선택 입력
 
-```text
-loadtest/content-interactions-load.js
-```
-
-데이터 생성을 줄이기 위한 30초 워밍업 예시:
-
-```json
-{
-  "CONTENT_TYPE": "ASSET_CONTENT",
-  "CONTENT_ID": 123,
-  "INTERACTION_TYPE": "OPEN",
-  "RPS": 100,
-  "VUS": 100,
-  "MAX_VUS": 150,
-  "DURATION": "30s",
-  "RUN": "content-interactions-123-100-warmup"
-}
-```
-
-공식 측정은 `DURATION`을 `5m`, `RUN`을 `content-interactions-123-100-measure`로 바꾼다. 30초 워밍업도 약 3,000건을 저장하므로 서버가 이미 준비된 상태라면 생략할 수 있다.
+공통 실행기가 `ASSET_CONTENT`, `OPEN`, RPS, VUS, MAX_VUS와 측정 시간을 자동으로 설정한다. 쓰기 테스트는 추가 외부 워밍업을 하지 않고 스크립트의 사전 검증 1건 후 본 측정을 한 번 실행한다.
 
 ## 판정 기준
 
@@ -88,5 +75,5 @@ WHERE content_type = 'ASSET_CONTENT'
 실제 HTTP 요청과 DB 쓰기 없이 실행한다.
 
 ```bash
-node --test loadtest/content-interactions-load.test.mjs
+node --test loadtest/news/content-interactions-load.test.mjs
 ```
