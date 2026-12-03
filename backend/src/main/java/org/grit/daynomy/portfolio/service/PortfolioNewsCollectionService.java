@@ -73,12 +73,22 @@ public class PortfolioNewsCollectionService {
     long started = System.nanoTime();
     PortfolioNewsCollection result;
     List<String> urls = List.of();
+    List<String> previousUrls = List.of();
+    boolean evidenceRecovery = target.key().startsWith("evidence:asset:");
     PortfolioNewsSearchClient.CandidatesRejected rejectedCandidates = null;
     try {
-      urls = search.search(target, clock.instant().atZone(ZoneId.of("Asia/Seoul")).toLocalDate());
-      result =
-          PortfolioNewsCollection.collected(
-              urls, urls.isEmpty() ? Map.of() : documents.fetchAll(urls));
+      var today = clock.instant().atZone(ZoneId.of("Asia/Seoul")).toLocalDate();
+      if (evidenceRecovery) {
+        previousUrls =
+            repository.recentSourceUrls(
+                target.key().substring("evidence:".length()),
+                clock.instant().minus(settings.retention()));
+      }
+      urls =
+          evidenceRecovery
+              ? search.searchForEvidence(target, today, previousUrls)
+              : search.search(target, today);
+      result = collectSources(urls);
     } catch (PortfolioNewsSearchClient.CandidatesRejected failure) {
       rejectedCandidates = failure;
       result = PortfolioNewsCollection.failed("NO_USABLE_CANDIDATE");
@@ -89,7 +99,9 @@ public class PortfolioNewsCollectionService {
     complete(claim.get(), result, started);
     var readable = result.sources().stream().map(PortfolioNewsCollection.Source::url).toList();
     var unavailable = urls.stream().filter(url -> !readable.contains(url)).toList();
-    if ((unavailable.isEmpty() && rejectedCandidates == null) || !hasTime(deadline)) return result;
+    boolean emptySearch = result.status() == PortfolioNewsCollection.Status.EMPTY;
+    if ((unavailable.isEmpty() && rejectedCandidates == null && !emptySearch) || !hasTime(deadline))
+      return result;
     try {
       var replacementClaim =
           repository.claim("recovery:" + target.key(), clock.instant(), settings.dailyLimit());
@@ -99,13 +111,16 @@ public class PortfolioNewsCollectionService {
       try {
         var today = clock.instant().atZone(ZoneId.of("Asia/Seoul")).toLocalDate();
         var alternatives =
-            (rejectedCandidates == null
-                    ? search.searchAlternative(target, today, unavailable, urls)
-                    : search.searchRejectedCandidates(target, today, rejectedCandidates))
+            (evidenceRecovery || emptySearch
+                    ? search.searchForEvidence(
+                        target,
+                        today,
+                        Stream.concat(previousUrls.stream(), urls.stream()).distinct().toList())
+                    : rejectedCandidates == null
+                        ? search.searchAlternative(target, today, unavailable, urls)
+                        : search.searchRejectedCandidates(target, today, rejectedCandidates))
                 .stream().limit(3 - result.sources().size()).toList();
-        replacement =
-            PortfolioNewsCollection.collected(
-                alternatives, alternatives.isEmpty() ? Map.of() : documents.fetchAll(alternatives));
+        replacement = collectSources(alternatives);
       } catch (RuntimeException failure) {
         replacement = PortfolioNewsCollection.failed("RECOVERY_FAILED");
       }
@@ -126,6 +141,38 @@ public class PortfolioNewsCollectionService {
           .log("추가 원문 복구 저장 실패, 최초 수집 결과 유지");
       return result;
     }
+  }
+
+  private PortfolioNewsCollection collectSources(List<String> urls) {
+    if (urls.isEmpty()) return PortfolioNewsCollection.collected(urls, Map.of());
+    var today = clock.instant().atZone(ZoneId.of("Asia/Seoul")).toLocalDate();
+    var fetched = documents.fetchAll(urls);
+    var accepted =
+        new java.util.LinkedHashMap<
+            String,
+            java.util.Optional<
+                org.grit.daynomy.portfolio.domain.PortfolioAnalysisSourceDocument>>();
+    for (var url : urls) {
+      var document = fetched.getOrDefault(url, java.util.Optional.empty());
+      var recent =
+          document.filter(
+              d ->
+                  d.publishedOn() != null
+                      && !d.publishedOn().isBefore(today.minusDays(6))
+                      && !d.publishedOn().isAfter(today));
+      if (document.isPresent() && recent.isEmpty()) {
+        log.atInfo()
+            .addKeyValue("event", "portfolio.news.source.date.rejected")
+            .addKeyValue(
+                "reason",
+                document.get().publishedOn() == null
+                    ? "PUBLICATION_DATE_MISSING"
+                    : "OUTSIDE_SEARCH_WINDOW")
+            .log("최신 기사 발행일 검증 실패");
+      }
+      accepted.put(url, recent);
+    }
+    return PortfolioNewsCollection.collected(urls, accepted);
   }
 
   private boolean hasTime(long deadline) {

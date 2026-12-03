@@ -42,6 +42,34 @@ class PortfolioNewsCollectionSettingsTest {
   }
 
   @Test
+  void enablingScheduledCollectionAlsoEnablesEventProcessingUnlessExplicitlyDisabled() {
+    var repository = mock(org.grit.daynomy.portfolio.repository.PortfolioNewsEventRepository.class);
+    var extractor = mock(org.grit.daynomy.portfolio.ai.PortfolioNewsEventExtractor.class);
+    when(extractor.version()).thenReturn("v4");
+    var eventContext =
+        new ApplicationContextRunner()
+            .withInitializer(
+                c ->
+                    c.getBeanFactory()
+                        .setConversionService(ApplicationConversionService.getSharedInstance()))
+            .withUserConfiguration(
+                PortfolioNewsCollectionSettings.class, PortfolioNewsEventService.class)
+            .withBean(
+                org.grit.daynomy.portfolio.repository.PortfolioNewsEventRepository.class,
+                () -> repository)
+            .withBean(
+                org.grit.daynomy.portfolio.ai.PortfolioNewsEventExtractor.class, () -> extractor)
+            .withPropertyValues("portfolio.analysis.collection.enabled=true");
+    eventContext.run(c -> c.getBean(PortfolioNewsEventService.class).processPending());
+    verify(repository).pending(eq("v4"), any(), eq(18));
+    clearInvocations(repository, extractor);
+    eventContext
+        .withPropertyValues("portfolio.analysis.events.enabled=false")
+        .run(c -> c.getBean(PortfolioNewsEventService.class).processPending());
+    verifyNoInteractions(repository, extractor);
+  }
+
+  @Test
   void invalidBudgetIsRejected() {
     assertThatThrownBy(
             () ->

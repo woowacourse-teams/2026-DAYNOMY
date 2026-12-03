@@ -39,6 +39,18 @@ class PortfolioNewsCollectionRepositoryTest extends SharedDatabaseTest {
   @Autowired private TestEntityManager entityManager;
 
   @Test
+  void evidenceRecoveryOnlyExcludesRecentSourcesOfTheSameAsset() {
+    var run = repository.claim("asset:123", NOW, 18).orElseThrow();
+    var source = collected("same-asset");
+    repository.complete(run, source, NOW);
+    var other = repository.claim("asset:456", NOW, 18).orElseThrow();
+    repository.complete(other, collected("other-asset"), NOW);
+    assertThat(repository.recentSourceUrls("asset:123", NOW.minusSeconds(1)))
+        .containsExactly(source.sources().getFirst().url());
+    assertThat(repository.recentSourceUrls("asset:123", NOW.plusSeconds(1))).isEmpty();
+  }
+
+  @Test
   void recoveryReservationSharesDailyBudgetAndHasItsOwnCooldown() {
     var initial = repository.claim("asset:123", NOW, 2).orElseThrow();
     repository.complete(initial, PortfolioNewsCollection.failed("SOURCE_UNAVAILABLE"), NOW);

@@ -7,8 +7,8 @@ import org.springframework.stereotype.Component;
 @Component
 public record PortfolioNewsCollectionSettings(
     @Value("${portfolio.analysis.collection.max-targets:6}") int maxTargets,
-    @Value("${portfolio.analysis.collection.daily-limit:18}") int dailyLimit,
-    @Value("${portfolio.analysis.collection.max-duration:2m}") Duration maxDuration,
+    @Value("${portfolio.analysis.collection.daily-limit:36}") int dailyLimit,
+    @Value("${portfolio.analysis.collection.max-duration:3m}") Duration maxDuration,
     @Value("${portfolio.analysis.collection.retention:7d}") Duration retention) {
   public PortfolioNewsCollectionSettings {
     if (maxTargets < 3

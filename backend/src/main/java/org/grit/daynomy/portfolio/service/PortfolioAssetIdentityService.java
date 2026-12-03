@@ -46,7 +46,8 @@ public class PortfolioAssetIdentityService {
       PortfolioNewsSearchClient search,
       PortfolioAnalysisDocumentClient documents,
       PortfolioNewsCollectionSettings settings,
-      @Value("${portfolio.analysis.events.enabled:false}") boolean enabled) {
+      @Value("${portfolio.analysis.events.enabled:${portfolio.analysis.collection.enabled:false}}")
+          boolean enabled) {
     this(identities, collections, search, documents, settings, enabled, Clock.systemUTC());
   }
 

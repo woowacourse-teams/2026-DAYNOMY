@@ -38,6 +38,67 @@ class PortfolioNewsCollectionServiceTest {
   private final PortfolioNewsTarget first = new PortfolioNewsTarget("macro:KR", "한국 경제");
   private final PortfolioNewsTarget second = new PortfolioNewsTarget("asset:1", "삼성전자");
 
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.NullSource
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"2026-11-18", "2026-11-26"})
+  void unreadablePublicationDateOrOutsideWindowUsesAlternativeArticle(String publication) {
+    var old = "https://press.example/old";
+    var fresh = "https://other.example/fresh";
+    when(repository.claim(anyString(), any(), anyInt())).thenReturn(Optional.of(UUID.randomUUID()));
+    when(search.search(eq(second), any())).thenReturn(List.of(old));
+    when(documents.fetchAll(List.of(old)))
+        .thenReturn(
+            Map.of(
+                old,
+                Optional.of(
+                    new PortfolioAnalysisSourceDocument(
+                        "old",
+                        "body",
+                        publication == null ? null : LocalDate.parse(publication)))));
+    when(search.searchAlternative(eq(second), any(), eq(List.of(old)), eq(List.of(old))))
+        .thenReturn(List.of(fresh));
+    when(documents.fetchAll(List.of(fresh)))
+        .thenReturn(
+            Map.of(
+                fresh,
+                Optional.of(
+                    new PortfolioAnalysisSourceDocument(
+                        "fresh", "body", LocalDate.of(2026, 11, 25)))));
+    var result = service.collect(second);
+    assertThat(result.sources())
+        .extracting(PortfolioNewsCollection.Source::url)
+        .containsExactly(fresh);
+    assertThat(result.failureReason()).isEqualTo("SOURCE_UNAVAILABLE");
+  }
+
+  @Test
+  void evidenceRecoveryKeepsPreviousArticlesExcludedAcrossBothSearches() {
+    var target = new PortfolioNewsTarget("evidence:asset:1", "Acme");
+    var old = "https://press.example/old";
+    var unavailable = "https://press.example/unavailable";
+    var fresh = "https://other.example/fresh";
+    when(repository.claim(anyString(), eq(NOW), eq(18))).thenReturn(Optional.of(UUID.randomUUID()));
+    when(repository.recentSourceUrls(eq("asset:1"), any())).thenReturn(List.of(old));
+    when(search.searchForEvidence(eq(target), any(), eq(List.of(old))))
+        .thenReturn(List.of(unavailable));
+    when(documents.fetchAll(List.of(unavailable))).thenReturn(Map.of());
+    when(search.searchForEvidence(eq(target), any(), eq(List.of(old, unavailable))))
+        .thenReturn(List.of(fresh));
+    when(documents.fetchAll(List.of(fresh)))
+        .thenReturn(
+            Map.of(
+                fresh,
+                Optional.of(
+                    new PortfolioAnalysisSourceDocument(
+                        "title", "verified fact", LocalDate.of(2026, 11, 25)))));
+    assertThat(service.collect(target).sources())
+        .extracting(PortfolioNewsCollection.Source::url)
+        .containsExactly(fresh);
+    verify(search, times(2)).searchForEvidence(eq(target), any(), anyList());
+    verify(search, never()).search(any(), any());
+    verifyNoMoreInteractions(search);
+  }
+
   @Test
   void rejectedCandidatesRecoverOnceWithinSeparatelyReservedBudget() {
     UUID initial = UUID.randomUUID(), recovery = UUID.randomUUID();
@@ -124,13 +185,46 @@ class PortfolioNewsCollectionServiceTest {
     }
   }
 
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+  void emptySearchUsesOneReservedRefinedSearchWithoutLooping(boolean found) {
+    var fresh = "https://press.example/fresh-story";
+    when(repository.claim(anyString(), any(), anyInt())).thenReturn(Optional.of(UUID.randomUUID()));
+    when(search.search(eq(second), any())).thenReturn(List.of());
+    when(search.searchForEvidence(eq(second), any(), eq(List.of())))
+        .thenReturn(found ? List.of(fresh) : List.of());
+    if (found) {
+      when(documents.fetchAll(List.of(fresh)))
+          .thenReturn(
+              Map.of(
+                  fresh,
+                  Optional.of(
+                      new PortfolioAnalysisSourceDocument(
+                          "title", "verified fact", LocalDate.of(2026, 11, 25)))));
+    }
+    var result = service.collect(second);
+    if (found) {
+      assertThat(result.sources())
+          .extracting(PortfolioNewsCollection.Source::url)
+          .containsExactly(fresh);
+    } else {
+      assertThat(result.status()).isEqualTo(PortfolioNewsCollection.Status.EMPTY);
+      verifyNoInteractions(documents);
+    }
+    verify(search).search(eq(second), any());
+    verify(search).searchForEvidence(eq(second), any(), eq(List.of()));
+    verify(repository, times(2)).claim(anyString(), any(), anyInt());
+    verifyNoMoreInteractions(search);
+  }
+
   @Test
-  void genuineEmptySearchDoesNotSpendRecoveryBudget() {
+  void emptySearchDoesNotCallAgainWithoutRecoveryReservation() {
     when(repository.claim(second.key(), NOW, 18)).thenReturn(Optional.of(UUID.randomUUID()));
     when(search.search(eq(second), any())).thenReturn(List.of());
     assertThat(service.collect(second).status()).isEqualTo(PortfolioNewsCollection.Status.EMPTY);
-    verify(repository, times(1)).claim(anyString(), any(), anyInt());
+    verify(repository, times(2)).claim(anyString(), any(), anyInt());
     verify(search, never()).searchRejectedCandidates(any(), any(), any());
+    verify(search, never()).searchForEvidence(any(), any(), anyList());
     verifyNoInteractions(documents);
   }
 
@@ -188,7 +282,11 @@ class PortfolioNewsCollectionServiceTest {
     when(search.search(eq(second), any())).thenReturn(List.of(good, bad));
     when(documents.fetchAll(List.of(good, bad)))
         .thenReturn(
-            Map.of(good, Optional.of(new PortfolioAnalysisSourceDocument("title", "body", null))));
+            Map.of(
+                good,
+                Optional.of(
+                    new PortfolioAnalysisSourceDocument(
+                        "title", "body", LocalDate.of(2026, 11, 25)))));
     when(search.searchAlternative(any(), any(), anyList(), anyList()))
         .thenThrow(new IllegalStateException("private error"));
     assertThat(service.collect(second).sources())
@@ -210,7 +308,11 @@ class PortfolioNewsCollectionServiceTest {
     when(search.search(eq(second), any())).thenReturn(List.of(good, bad));
     when(documents.fetchAll(List.of(good, bad)))
         .thenReturn(
-            Map.of(good, Optional.of(new PortfolioAnalysisSourceDocument("title", "body", null))));
+            Map.of(
+                good,
+                Optional.of(
+                    new PortfolioAnalysisSourceDocument(
+                        "title", "body", LocalDate.of(2026, 11, 25)))));
     assertThat(service.collect(second).sources())
         .extracting(PortfolioNewsCollection.Source::url)
         .containsExactly(good);
@@ -325,7 +427,9 @@ class PortfolioNewsCollectionServiceTest {
         .thenReturn(
             Map.of(
                 urls.getFirst(),
-                Optional.of(new PortfolioAnalysisSourceDocument("title", "body", null)),
+                Optional.of(
+                    new PortfolioAnalysisSourceDocument(
+                        "title", "body", LocalDate.of(2026, 11, 25))),
                 urls.getLast(),
                 Optional.empty()));
     service.collect();

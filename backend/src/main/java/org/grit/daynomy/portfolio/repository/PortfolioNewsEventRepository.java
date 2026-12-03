@@ -44,7 +44,7 @@ public class PortfolioNewsEventRepository {
         WHERE s.eligible_for_events=true AND NOT EXISTS (SELECT 1 FROM portfolio_news_event_extractions r WHERE r.source_key=s.source_key AND r.extraction_version=:version
           AND (r.status IN ('RUNNING','SUCCESS','EMPTY') OR r.started_at > :recent))
           AND (SELECT count(*) FROM portfolio_news_event_extractions r WHERE r.source_key=s.source_key AND r.extraction_version=:version) < 2
-        ORDER BY s.first_collected_at,s.source_key LIMIT :limit
+        ORDER BY s.published_on DESC NULLS LAST,s.first_collected_at,s.source_key LIMIT :limit
         """)
         .param("version", version)
         .param("recent", Timestamp.from(now.minus(Duration.ofHours(1))))

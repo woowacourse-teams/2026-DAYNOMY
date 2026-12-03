@@ -27,8 +27,11 @@ public class PortfolioEvidenceRecoveryService {
       PortfolioNewsEventService events,
       PortfolioAssetIdentityRepository identities,
       Clock clock,
-      @Value("${portfolio.analysis.recovery.enabled:false}") boolean enabled,
-      @Value("${portfolio.analysis.events.enabled:false}") boolean eventsEnabled) {
+      @Value(
+              "${portfolio.analysis.recovery.enabled:${portfolio.analysis.collection.enabled:false}}")
+          boolean enabled,
+      @Value("${portfolio.analysis.events.enabled:${portfolio.analysis.collection.enabled:false}}")
+          boolean eventsEnabled) {
     this.collections = collections;
     this.events = events;
     this.identities = identities;

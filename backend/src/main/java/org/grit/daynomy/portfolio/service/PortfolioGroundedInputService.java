@@ -37,7 +37,9 @@ public class PortfolioGroundedInputService {
       PortfolioNewsEvidenceService evidence,
       PortfolioAnalysisPriceService prices,
       Clock clock,
-      @Value("${portfolio.analysis.grounded.enabled:false}") boolean enabled,
+      @Value(
+              "${portfolio.analysis.grounded.enabled:${portfolio.analysis.collection.enabled:false}}")
+          boolean enabled,
       PortfolioEvidenceRecoveryService recovery) {
     this.identities = identities;
     this.evidence = evidence;

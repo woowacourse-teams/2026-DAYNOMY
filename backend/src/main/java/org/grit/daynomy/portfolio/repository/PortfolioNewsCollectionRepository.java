@@ -43,6 +43,22 @@ public class PortfolioNewsCollectionRepository {
         .list();
   }
 
+  /** 근거 복구 시 최근에 이미 읽은 기사만 제외한다. 같은 언론사의 다른 기사는 허용한다. */
+  public List<String> recentSourceUrls(String assetKey, Instant since) {
+    return jdbc.sql(
+            """
+        SELECT DISTINCT s.url FROM portfolio_news_collection_runs r
+        JOIN portfolio_news_sources s ON jsonb_exists(r.source_keys, s.source_key)
+        WHERE r.target_key IN (:key, 'recovery:' || :key, 'evidence:' || :key,
+          'recovery:evidence:' || :key) AND r.started_at >= :since
+        ORDER BY s.url LIMIT 30
+        """)
+        .param("key", assetKey)
+        .param("since", Timestamp.from(since))
+        .query(String.class)
+        .list();
+  }
+
   /** 횟수 예약은 짧은 트랜잭션에서 수행하며 외부 호출 중 DB 잠금을 유지하지 않는다. */
   @Transactional
   public Optional<UUID> claim(String targetKey, Instant now, int dailyLimit) {

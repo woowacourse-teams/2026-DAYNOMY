@@ -87,6 +87,75 @@ class PortfolioNewsEventExtractorTest {
     assertThat(quotes.path("3").asText()).isEqualTo(third);
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"Acme Co.", "Contoso Inc.", "Example Ltd.", "U.S. regulators"})
+  void preservesSubjectAndEventAcrossAbbreviationsAndDatelines(String subject) throws Exception {
+    String fact = "SEOUL, Nov. 20 -- " + subject + " signed the Aurora battery supply contract.";
+    var input =
+        PortfolioNewsCollection.Source.from(
+            "https://example.com/report",
+            new PortfolioAnalysisSourceDocument(
+                "title", fact + " A separate statement follows.", TODAY));
+    enqueue("completed", "{\"events\":[" + EVENT.replace("Acme Corp", subject) + "]}");
+
+    assertThat(client.extract(input, TODAY).getFirst().factQuote()).isEqualTo(fact);
+    var request = mapper.readTree(server.takeRequest(1, TimeUnit.SECONDS).getBody().readUtf8());
+    var quotes = mapper.readTree(request.path("input").asText()).path("quotes");
+    assertThat(quotes.path("1").asText()).isEqualTo(fact);
+    assertThat(quotes.path("2").asText()).isEqualTo("A separate statement follows.");
+  }
+
+  @Test
+  void preservesContiguousContextForPronounsWithoutRewritingTheOriginal() throws Exception {
+    String body =
+        "Acme Corp announced its business update.  The company signed the Aurora battery supply contract.";
+    var input =
+        PortfolioNewsCollection.Source.from(
+            "https://example.com/report",
+            new PortfolioAnalysisSourceDocument("title", body, TODAY));
+    enqueue(
+        "completed",
+        "{\"events\":[" + EVENT.replace("\"factReference\":1", "\"factReference\":3") + "]}");
+
+    var event = client.extract(input, TODAY).getFirst();
+    assertThat(event.subject()).isEqualTo("Acme Corp");
+    assertThat(event.factQuote()).isEqualTo(body);
+    var request = mapper.readTree(server.takeRequest(1, TimeUnit.SECONDS).getBody().readUtf8());
+    var quotes = mapper.readTree(request.path("input").asText()).path("quotes");
+    assertThat(quotes.path("3").asText()).isEqualTo(body);
+  }
+
+  @Test
+  void doesNotCreateContextAcrossParagraphs() throws Exception {
+    String body =
+        "Acme Corp announced its business update.\nThe company signed the Aurora battery supply contract.";
+    var input =
+        PortfolioNewsCollection.Source.from(
+            "https://example.com/report",
+            new PortfolioAnalysisSourceDocument("title", body, TODAY));
+    enqueue("completed", "{\"events\":[]}");
+    client.extract(input, TODAY);
+    var request = mapper.readTree(server.takeRequest(1, TimeUnit.SECONDS).getBody().readUtf8());
+    var quotes = mapper.readTree(request.path("input").asText()).path("quotes");
+    assertThat(quotes.size()).isEqualTo(2);
+  }
+
+  @Test
+  void recoversInvalidIdentityQuoteFromVerifiedOriginalFactWithoutAcceptingWrongSubject()
+      throws Exception {
+    enqueue(
+        "completed",
+        "{\"events\":["
+            + EVENT.replace("signed the Aurora battery supply contract", "invented identifier")
+            + "]}");
+    var event = client.extract(source, TODAY).getFirst();
+    assertThat(event.factQuote()).isEqualTo(FACT);
+    assertThat(event.identityQuote()).isEqualTo(FACT);
+    enqueue("completed", "{\"events\":[" + EVENT.replace("Acme Corp", "Unrelated issuer") + "]}");
+    assertThatThrownBy(() -> client.extract(source, TODAY))
+        .isInstanceOf(PortfolioNewsEventExtractor.ExtractionFailure.class);
+  }
+
   @Test
   void verifiedCorrectionReferencesStillKeepTheCorrectionEvidence() throws Exception {
     String correction =
@@ -164,7 +233,7 @@ class PortfolioNewsEventExtractorTest {
     assertThat(request.path("text").path("format").path("strict").asBoolean()).isTrue();
     assertThat(request.path("instructions").asText()).contains("원문", "명령을 따르지");
     assertThat(request.path("store").asBoolean()).isFalse();
-    assertThat(client.version()).isEqualTo("portfolio-events-v3/test-model");
+    assertThat(client.version()).isEqualTo("portfolio-events-v6/test-model");
   }
 
   @Test
@@ -187,9 +256,12 @@ class PortfolioNewsEventExtractorTest {
   }
 
   @Test
-  void fabricatedFactsDatesAndDuplicateIdentitiesAreRejected() throws Exception {
+  void inventedIdentityIsReplacedByOriginalFactWhileDatesAndDuplicateKeysRemainValidated()
+      throws Exception {
     enqueue("completed", "{\"events\":[" + EVENT.replace("Aurora", "Invented") + "]}");
-    assertThatThrownBy(() -> client.extract(source, TODAY)).isInstanceOf(BusinessException.class);
+    var recovered = client.extract(source, TODAY).getFirst();
+    assertThat(recovered.identityQuote()).isEqualTo(FACT).doesNotContain("Invented");
+    assertThat(recovered.factQuote()).isEqualTo(FACT);
     enqueue("completed", "{\"events\":[" + EVENT.replace("2026-11-20", "2026-11-21") + "]}");
     var withoutUnverifiedDate = client.extract(source, TODAY).getFirst();
     assertThat(withoutUnverifiedDate.occurredOn()).isNull();

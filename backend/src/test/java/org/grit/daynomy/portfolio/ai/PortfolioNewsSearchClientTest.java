@@ -40,6 +40,30 @@ class PortfolioNewsSearchClientTest {
     server.shutdown();
   }
 
+  @Test
+  void evidenceRecoveryExcludesPreviouslyReadArticleButKeepsOtherArticleOnSameHost()
+      throws Exception {
+    var old = "https://press.example/old-story";
+    var fresh = "https://press.example/fresh-story";
+    server.enqueue(
+        new MockResponse()
+            .setHeader("Content-Type", "application/json")
+            .setBody(
+                response(
+                    "completed",
+                    true,
+                    "completed",
+                    List.of(old, fresh),
+                    mapper.writeValueAsString(Map.of("urls", List.of(old, fresh))))));
+    assertThat(client.searchForEvidence(target, date, List.of(old))).containsExactly(fresh);
+    var request = mapper.readTree(server.takeRequest(1, TimeUnit.SECONDS).getBody().readUtf8());
+    var input = mapper.readTree(request.path("input").asText());
+    assertThat(input.path("excludedUrls").get(0).asText()).isEqualTo(old);
+    assertThat(input.path("previousCandidateFailures").get(0).asText())
+        .isEqualTo("NO_USABLE_EVENT");
+    assertThat(input.path("excludedHosts").isEmpty()).isTrue();
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"citation", "open_page", "find_in_page", "later_search"})
   void gathersVerifiedMetadataAcrossTheWholeResponseBeforeRejectingMissingSources(String form)
@@ -107,6 +131,24 @@ class PortfolioNewsSearchClientTest {
   }
 
   @Test
+  void completedSearchCandidatesSurviveAnotherFailedPageOpenAndMissingFinalMessage()
+      throws Exception {
+    var url = "https://press.example/verified";
+    var root = mapper.readTree(response("completed", true, "completed", List.of(url), "{}"));
+    var output = (com.fasterxml.jackson.databind.node.ArrayNode) root.path("output");
+    output.remove(1);
+    output
+        .addObject()
+        .put("type", "web_search_call")
+        .put("status", "failed")
+        .putObject("action")
+        .put("type", "open_page")
+        .put("url", "https://other.example/unverified");
+    server.enqueue(new MockResponse().setBody(root.toString()));
+    assertThat(client.search(target, date)).containsExactly(url);
+  }
+
+  @Test
   void failedPageOpenDoesNotAuthenticateItsUrl() throws Exception {
     var url = "https://press.example/unverified";
     var root =
@@ -160,9 +202,9 @@ class PortfolioNewsSearchClientTest {
     assertThat(input.path("previousCandidateFailures").toString())
         .contains("INVALID_ARTICLE_URL", "UNCONSULTED_URL")
         .doesNotContain("secret");
-    assertThat(input.path("from").asText()).isEqualTo("2026-11-23");
+    assertThat(input.path("from").asText()).isEqualTo("2026-11-19");
     assertThat(input.path("through").asText()).isEqualTo("2026-11-25");
-    assertThat(request.path("max_tool_calls").asInt()).isEqualTo(2);
+    assertThat(request.path("max_tool_calls").asInt()).isEqualTo(4);
     assertThat(request.path("instructions").asText()).contains("검색 도구가 반환한 주소를 그대로");
     server.enqueue(
         new MockResponse()
@@ -192,13 +234,15 @@ class PortfolioNewsSearchClientTest {
     var request = server.takeRequest(1, TimeUnit.SECONDS);
     var body = mapper.readTree(request.getBody().readUtf8());
     assertThat(body.path("instructions").asText()).contains("독립 언론의 취재 보도를 우선", "보조 근거");
-    assertThat(body.path("max_tool_calls").asInt()).isEqualTo(2);
-    assertThat(body.path("reasoning").path("effort").asText()).isEqualTo("none");
-    assertThat(body.path("max_output_tokens").asInt()).isEqualTo(1200);
+    assertThat(body.path("tools").get(0).path("filters").path("allowed_domains").toString())
+        .contains("reuters.com", "yna.co.kr");
+    assertThat(body.path("max_tool_calls").asInt()).isEqualTo(4);
+    assertThat(body.path("reasoning").path("effort").asText()).isEqualTo("low");
+    assertThat(body.path("max_output_tokens").asInt()).isEqualTo(3000);
     assertThat(body.path("store").asBoolean()).isFalse();
     assertThat(body.path("include").toString()).contains("web_search_call.action.sources");
     assertThat(mapper.readTree(body.path("input").asText()).path("from").asText())
-        .isEqualTo("2026-11-23");
+        .isEqualTo("2026-11-19");
   }
 
   @Test
@@ -307,7 +351,7 @@ class PortfolioNewsSearchClientTest {
   }
 
   @Test
-  void sameHostIncludingWwwCannotFillAllCandidateSlots() throws Exception {
+  void distinctConsultedArticlesFromTheSamePublisherArePreserved() throws Exception {
     var urls =
         List.of(
             "https://www.sec.gov/filing-one",
@@ -322,7 +366,36 @@ class PortfolioNewsSearchClientTest {
                     "completed",
                     urls,
                     mapper.writeValueAsString(Map.of("urls", urls)))));
-    assertThat(client.search(target, date)).containsExactly(urls.get(0), urls.get(2));
+    assertThat(client.search(target, date)).containsExactlyElementsOf(urls);
+  }
+
+  @Test
+  void recoveryRemovesUnavailablePublishersFromSearchToolDomains() throws Exception {
+    var fresh = "https://en.yna.co.kr/view/AEN20261125000100320";
+    server.enqueue(
+        new MockResponse()
+            .setBody(
+                response(
+                    "completed",
+                    true,
+                    "completed",
+                    List.of(fresh),
+                    mapper.writeValueAsString(Map.of("urls", List.of(fresh))))));
+
+    assertThat(
+            client.searchAlternative(
+                target,
+                date,
+                List.of(
+                    "https://apnews.com/article/failed-story",
+                    "https://www.bloomberg.com/news/failed-story"),
+                List.of()))
+        .containsExactly(fresh);
+    var request = mapper.readTree(server.takeRequest(1, TimeUnit.SECONDS).getBody().readUtf8());
+    var domains = request.path("tools").get(0).path("filters").path("allowed_domains").toString();
+    assertThat(domains)
+        .contains("yna.co.kr", "reuters.com")
+        .doesNotContain("apnews.com", "bloomberg.com");
   }
 
   @Test
@@ -347,7 +420,7 @@ class PortfolioNewsSearchClientTest {
     var input = mapper.readTree(body.path("input").asText());
     assertThat(input.path("excludedHosts").toString()).contains("sec.gov");
     assertThat(input.path("excludedUrls").toString()).contains(used);
-    assertThat(input.path("from").asText()).isEqualTo("2026-11-23");
+    assertThat(input.path("from").asText()).isEqualTo("2026-11-19");
   }
 
   @Test

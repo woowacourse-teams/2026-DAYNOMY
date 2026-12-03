@@ -33,9 +33,10 @@ public class PortfolioNewsEventService {
       PortfolioNewsEventExtractor extractor,
       PortfolioNewsEventRepository repository,
       PortfolioNewsCollectionSettings settings,
-      @Value("${portfolio.analysis.events.enabled:false}") boolean enabled,
-      @Value("${portfolio.analysis.events.max-sources:6}") int maxSources,
-      @Value("${portfolio.analysis.events.daily-limit:18}") int dailyLimit) {
+      @Value("${portfolio.analysis.events.enabled:${portfolio.analysis.collection.enabled:false}}")
+          boolean enabled,
+      @Value("${portfolio.analysis.events.max-sources:18}") int maxSources,
+      @Value("${portfolio.analysis.events.daily-limit:54}") int dailyLimit) {
     this(extractor, repository, settings, enabled, maxSources, dailyLimit, Clock.systemUTC());
   }
 
