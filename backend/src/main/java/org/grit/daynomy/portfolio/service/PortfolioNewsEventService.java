@@ -86,7 +86,11 @@ public class PortfolioNewsEventService {
         } catch (RuntimeException failure) {
           repository.fail(
               claim.get(),
-              failure instanceof BusinessException ? "INVALID_EVENT_RESPONSE" : "EXTRACTION_FAILED",
+              failure instanceof PortfolioNewsEventExtractor.ExtractionFailure invalid
+                  ? invalid.reason()
+                  : failure instanceof BusinessException
+                      ? "INVALID_EVENT_RESPONSE"
+                      : "EXTRACTION_FAILED",
               clock.instant());
           log.atWarn()
               .addKeyValue("event", "portfolio.news.events.failed")

@@ -191,6 +191,8 @@ public final class PortfolioAnalysisLiveEvaluation {
                   extractionFailures.add(failure.getClass().getSimpleName());
                   stage.put("outcome", "EXTRACTION_FAILED");
                   stage.put("errorType", failure.getClass().getSimpleName());
+                  if (failure instanceof PortfolioNewsEventExtractor.ExtractionFailure invalid)
+                    stage.put("reason", invalid.reason());
                 }
               }
               var selection = PortfolioNewsEvidence.select(List.of(asset.id()), candidates, today);

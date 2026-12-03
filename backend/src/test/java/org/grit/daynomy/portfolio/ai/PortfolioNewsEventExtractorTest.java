@@ -28,7 +28,7 @@ class PortfolioNewsEventExtractorTest {
       """
       {"subject":"Acme Corp","kind":"CONTRACT","occurredOn":"2026-11-20",
        "identityQuote":"signed the Aurora battery supply contract",
-       "factQuote":"Acme Corp signed the Aurora battery supply contract on November 20, 2026.","correctionQuote":null}
+       "factReference":1,"correctionReference":null}
       """;
   private final ObjectMapper mapper = new ObjectMapper();
   private final MockWebServer server = new MockWebServer();
@@ -49,6 +49,107 @@ class PortfolioNewsEventExtractorTest {
   @AfterEach
   void close() throws Exception {
     server.shutdown();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"Acme Corp", "Contoso Ltd", "삼성전자"})
+  void selectsAnOriginalSentenceWithoutCombiningNonAdjacentFacts(String subject) throws Exception {
+    String first = subject + " reported higher revenue and improved profitability.";
+    String second = "An unrelated statement separates the verified facts.";
+    String third = subject + " signed the Aurora battery supply contract.";
+    var input =
+        PortfolioNewsCollection.Source.from(
+            "https://example.com/report",
+            new PortfolioAnalysisSourceDocument(
+                "title", first + " " + second + " " + third, TODAY));
+    assertThat(
+            new PortfolioAnalysisSourceDocument("title", input.body(), TODAY)
+                .rejectionReason(first + " " + third, TODAY, null, first + " " + third))
+        .isEqualTo("QUOTE_NOT_IN_ARTICLE");
+    var event =
+        Map.of(
+            "subject",
+            subject,
+            "kind",
+            "CONTRACT",
+            "identityQuote",
+            "signed the Aurora battery supply contract",
+            "factReference",
+            3);
+    var node = mapper.valueToTree(event);
+    ((com.fasterxml.jackson.databind.node.ObjectNode) node)
+        .putNull("occurredOn")
+        .putNull("correctionReference");
+    enqueue("completed", mapper.writeValueAsString(Map.of("events", List.of(node))));
+    assertThat(client.extract(input, TODAY).getFirst().factQuote()).isEqualTo(third);
+    var request = mapper.readTree(server.takeRequest(1, TimeUnit.SECONDS).getBody().readUtf8());
+    var quotes = mapper.readTree(request.path("input").asText()).path("quotes");
+    assertThat(quotes.path("3").asText()).isEqualTo(third);
+  }
+
+  @Test
+  void verifiedCorrectionReferencesStillKeepTheCorrectionEvidence() throws Exception {
+    String correction =
+        "Correction: Acme Corp signed the Aurora battery supply contract was reported incorrectly.";
+    var input =
+        PortfolioNewsCollection.Source.from(
+            "https://example.com/correction",
+            new PortfolioAnalysisSourceDocument("title", FACT + " " + correction, TODAY));
+    String corrected =
+        EVENT
+            .replace("\"occurredOn\":\"2026-11-20\"", "\"occurredOn\":null")
+            .replace("\"factReference\":1", "\"factReference\":2")
+            .replace("\"correctionReference\":null", "\"correctionReference\":2");
+    enqueue("completed", "{\"events\":[" + corrected + "]}");
+    var result = client.extract(input, TODAY).getFirst();
+    assertThat(result.factQuote()).isEqualTo(correction);
+    assertThat(result.correctionQuote()).isEqualTo(correction);
+  }
+
+  @Test
+  void unverifiedWeekdayDateDoesNotDiscardAVerifiedFact() throws Exception {
+    String fact = "Acme Corp on Tuesday signed the Aurora battery supply contract.";
+    var input =
+        PortfolioNewsCollection.Source.from(
+            "https://example.com/report",
+            new PortfolioAnalysisSourceDocument("title", fact, TODAY));
+    enqueue("completed", "{\"events\":[" + EVENT + "]}");
+    var event = client.extract(input, TODAY).getFirst();
+    assertThat(event.occurredOn()).isNull();
+    assertThat(event.factQuote()).isEqualTo(fact);
+  }
+
+  @Test
+  void invalidReferenceHasASafeReasonAndDoesNotReturnPartialEvents() throws Exception {
+    enqueue(
+        "completed",
+        "{\"events\":["
+            + EVENT
+            + ","
+            + EVENT.replace("\"factReference\":1", "\"factReference\":99")
+            + "]}");
+    assertThatThrownBy(() -> client.extract(source, TODAY))
+        .isInstanceOfSatisfying(
+            PortfolioNewsEventExtractor.ExtractionFailure.class,
+            failure -> assertThat(failure.reason()).isEqualTo("INVALID_QUOTE_REFERENCE"));
+  }
+
+  @Test
+  void futureDatesAndUnverifiedCorrectionsStillFail() throws Exception {
+    enqueue("completed", "{\"events\":[" + EVENT.replace("2026-11-20", "2026-11-26") + "]}");
+    assertThatThrownBy(() -> client.extract(source, TODAY))
+        .isInstanceOfSatisfying(
+            PortfolioNewsEventExtractor.ExtractionFailure.class,
+            failure -> assertThat(failure.reason()).isEqualTo("INVALID_EVENT_DATE"));
+    enqueue(
+        "completed",
+        "{\"events\":["
+            + EVENT.replace("\"correctionReference\":null", "\"correctionReference\":1")
+            + "]}");
+    assertThatThrownBy(() -> client.extract(source, TODAY))
+        .isInstanceOfSatisfying(
+            PortfolioNewsEventExtractor.ExtractionFailure.class,
+            failure -> assertThat(failure.reason()).isEqualTo("CORRECTION_UNVERIFIED"));
   }
 
   @Test
@@ -90,7 +191,9 @@ class PortfolioNewsEventExtractorTest {
     enqueue("completed", "{\"events\":[" + EVENT.replace("Aurora", "Invented") + "]}");
     assertThatThrownBy(() -> client.extract(source, TODAY)).isInstanceOf(BusinessException.class);
     enqueue("completed", "{\"events\":[" + EVENT.replace("2026-11-20", "2026-11-21") + "]}");
-    assertThatThrownBy(() -> client.extract(source, TODAY)).isInstanceOf(BusinessException.class);
+    var withoutUnverifiedDate = client.extract(source, TODAY).getFirst();
+    assertThat(withoutUnverifiedDate.occurredOn()).isNull();
+    assertThat(withoutUnverifiedDate.factQuote()).isEqualTo(FACT);
     enqueue("completed", "{\"events\":[" + EVENT + "," + EVENT + "]}");
     assertThatThrownBy(() -> client.extract(source, TODAY)).isInstanceOf(BusinessException.class);
   }
@@ -99,6 +202,7 @@ class PortfolioNewsEventExtractorTest {
   void refusalNeverBecomesNoEvents() throws Exception {
     server.enqueue(
         new MockResponse()
+            .setHeader("Content-Type", "application/json")
             .setBody(
                 mapper.writeValueAsString(
                     Map.of(
@@ -118,6 +222,7 @@ class PortfolioNewsEventExtractorTest {
   private void enqueue(String status, String output) throws Exception {
     server.enqueue(
         new MockResponse()
+            .setHeader("Content-Type", "application/json")
             .setBody(
                 mapper.writeValueAsString(
                     Map.of(

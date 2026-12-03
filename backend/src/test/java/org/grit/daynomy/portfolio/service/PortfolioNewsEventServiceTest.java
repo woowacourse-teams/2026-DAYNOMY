@@ -30,6 +30,24 @@ class PortfolioNewsEventServiceTest {
       new PortfolioNewsCollectionSettings(6, 18, Duration.ofMinutes(2), Duration.ofDays(7));
 
   @Test
+  void persistsTheSafeValidationReasonInsteadOfCollapsingItIntoGenericFailure() {
+    var source = source("https://example.com/one");
+    var id = UUID.randomUUID();
+    var failure = mock(PortfolioNewsEventExtractor.ExtractionFailure.class);
+    when(failure.reason()).thenReturn("INVALID_QUOTE_REFERENCE");
+    when(extractor.version()).thenReturn("v2");
+    when(repository.claim(source.key(), "v2", NOW, 18)).thenReturn(Optional.of(id));
+    when(extractor.extract(eq(source), any())).thenThrow(failure);
+    assertThat(
+            service(true)
+                .processSources(
+                    List.of(source), System.nanoTime() + Duration.ofMinutes(1).toNanos()))
+        .isEmpty();
+    verify(repository).fail(id, "INVALID_QUOTE_REFERENCE", NOW);
+    verify(repository, never()).complete(any(), any(), anyString(), anyList(), any());
+  }
+
+  @Test
   void disabledExtractionDoesNotReadDatabaseOrCallAi() {
     service(false).processPending();
     verifyNoInteractions(repository, extractor);
