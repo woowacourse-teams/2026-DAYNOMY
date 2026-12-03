@@ -73,11 +73,15 @@ public class PortfolioNewsCollectionService {
     long started = System.nanoTime();
     PortfolioNewsCollection result;
     List<String> urls = List.of();
+    PortfolioNewsSearchClient.CandidatesRejected rejectedCandidates = null;
     try {
       urls = search.search(target, clock.instant().atZone(ZoneId.of("Asia/Seoul")).toLocalDate());
       result =
           PortfolioNewsCollection.collected(
               urls, urls.isEmpty() ? Map.of() : documents.fetchAll(urls));
+    } catch (PortfolioNewsSearchClient.CandidatesRejected failure) {
+      rejectedCandidates = failure;
+      result = PortfolioNewsCollection.failed("NO_USABLE_CANDIDATE");
     } catch (RuntimeException failure) {
       // 예외 본문·요청·원문은 기록하지 않는다. 중단도 뉴스 없음으로 처리하지 않는다.
       result = PortfolioNewsCollection.failed("COLLECTION_FAILED");
@@ -85,7 +89,7 @@ public class PortfolioNewsCollectionService {
     complete(claim.get(), result, started);
     var readable = result.sources().stream().map(PortfolioNewsCollection.Source::url).toList();
     var unavailable = urls.stream().filter(url -> !readable.contains(url)).toList();
-    if (unavailable.isEmpty() || !hasTime(deadline)) return result;
+    if ((unavailable.isEmpty() && rejectedCandidates == null) || !hasTime(deadline)) return result;
     try {
       var replacementClaim =
           repository.claim("recovery:" + target.key(), clock.instant(), settings.dailyLimit());
@@ -93,16 +97,12 @@ public class PortfolioNewsCollectionService {
       long recoveryStarted = System.nanoTime();
       PortfolioNewsCollection replacement;
       try {
+        var today = clock.instant().atZone(ZoneId.of("Asia/Seoul")).toLocalDate();
         var alternatives =
-            search
-                .searchAlternative(
-                    target,
-                    clock.instant().atZone(ZoneId.of("Asia/Seoul")).toLocalDate(),
-                    unavailable,
-                    urls)
-                .stream()
-                .limit(3 - result.sources().size())
-                .toList();
+            (rejectedCandidates == null
+                    ? search.searchAlternative(target, today, unavailable, urls)
+                    : search.searchRejectedCandidates(target, today, rejectedCandidates))
+                .stream().limit(3 - result.sources().size()).toList();
         replacement =
             PortfolioNewsCollection.collected(
                 alternatives, alternatives.isEmpty() ? Map.of() : documents.fetchAll(alternatives));
@@ -118,7 +118,7 @@ public class PortfolioNewsCollectionService {
           Stream.concat(result.sources().stream(), replacement.sources().stream())
               .distinct()
               .toList(),
-          "SOURCE_UNAVAILABLE");
+          result.failureReason());
     } catch (DataAccessException failure) {
       log.atWarn()
           .addKeyValue("event", "portfolio.news.collection.recovery.failed")

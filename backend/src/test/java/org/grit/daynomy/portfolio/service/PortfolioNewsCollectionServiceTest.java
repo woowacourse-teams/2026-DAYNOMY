@@ -39,6 +39,102 @@ class PortfolioNewsCollectionServiceTest {
   private final PortfolioNewsTarget second = new PortfolioNewsTarget("asset:1", "삼성전자");
 
   @Test
+  void rejectedCandidatesRecoverOnceWithinSeparatelyReservedBudget() {
+    UUID initial = UUID.randomUUID(), recovery = UUID.randomUUID();
+    var failure = new PortfolioNewsSearchClient.CandidatesRejected(List.of("UNCONSULTED_URL"));
+    var url = "https://press.example/verified-story";
+    when(repository.claim(second.key(), NOW, 18)).thenReturn(Optional.of(initial));
+    when(repository.claim("recovery:" + second.key(), NOW, 18)).thenReturn(Optional.of(recovery));
+    when(search.search(eq(second), any())).thenThrow(failure);
+    when(search.searchRejectedCandidates(eq(second), any(), same(failure)))
+        .thenReturn(List.of(url));
+    when(documents.fetchAll(List.of(url)))
+        .thenReturn(
+            Map.of(
+                url,
+                Optional.of(
+                    new PortfolioAnalysisSourceDocument(
+                        "title", "verified body", LocalDate.of(2026, 11, 25)))));
+    var result = service.collect(second);
+    assertThat(result.status()).isEqualTo(PortfolioNewsCollection.Status.PARTIAL);
+    assertThat(result.failureReason()).isEqualTo("NO_USABLE_CANDIDATE");
+    assertThat(result.sources())
+        .extracting(PortfolioNewsCollection.Source::url)
+        .containsExactly(url);
+    var order = inOrder(repository, search, documents);
+    order.verify(repository).claim(second.key(), NOW, 18);
+    order.verify(search).search(eq(second), any());
+    order
+        .verify(repository)
+        .complete(eq(initial), eq(PortfolioNewsCollection.failed("NO_USABLE_CANDIDATE")), eq(NOW));
+    order.verify(repository).claim("recovery:" + second.key(), NOW, 18);
+    order.verify(search).searchRejectedCandidates(eq(second), any(), same(failure));
+    order.verify(documents).fetchAll(List.of(url));
+    order.verify(repository).complete(eq(recovery), any(), eq(NOW));
+    verifyNoMoreInteractions(search);
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"rejected", "empty", "unreadable"})
+  void failedCandidateRecoveryPreservesFailureAndNeverStartsThirdSearch(String outcome) {
+    when(repository.claim(anyString(), any(), anyInt())).thenReturn(Optional.of(UUID.randomUUID()));
+    when(search.search(eq(second), any()))
+        .thenThrow(
+            new PortfolioNewsSearchClient.CandidatesRejected(List.of("INVALID_ARTICLE_URL")));
+    if (outcome.equals("rejected")) {
+      when(search.searchRejectedCandidates(eq(second), any(), any()))
+          .thenThrow(new PortfolioNewsSearchClient.CandidatesRejected(List.of("UNCONSULTED_URL")));
+    } else {
+      when(search.searchRejectedCandidates(eq(second), any(), any()))
+          .thenReturn(
+              outcome.equals("empty") ? List.of() : List.of("https://press.example/unreadable"));
+    }
+    assertThat(service.collect(second))
+        .isEqualTo(PortfolioNewsCollection.failed("NO_USABLE_CANDIDATE"));
+    verify(search, times(1)).searchRejectedCandidates(eq(second), any(), any());
+    verify(search, never()).searchAlternative(any(), any(), anyList(), anyList());
+    verify(repository, times(2)).claim(anyString(), any(), anyInt());
+  }
+
+  @Test
+  void exhaustedReservationPreventsCandidateRecovery() {
+    when(repository.claim(second.key(), NOW, 18)).thenReturn(Optional.of(UUID.randomUUID()));
+    when(search.search(eq(second), any()))
+        .thenThrow(new PortfolioNewsSearchClient.CandidatesRejected(List.of("UNCONSULTED_URL")));
+    assertThat(service.collect(second).failureReason()).isEqualTo("NO_USABLE_CANDIDATE");
+    verify(search, never()).searchRejectedCandidates(any(), any(), any());
+    verifyNoInteractions(documents);
+  }
+
+  @Test
+  void interruptionAfterCandidateRejectionPreventsRecoveryReservation() {
+    when(repository.claim(second.key(), NOW, 18)).thenReturn(Optional.of(UUID.randomUUID()));
+    when(search.search(eq(second), any()))
+        .thenAnswer(
+            call -> {
+              Thread.currentThread().interrupt();
+              throw new PortfolioNewsSearchClient.CandidatesRejected(List.of("UNCONSULTED_URL"));
+            });
+    try {
+      assertThat(service.collect(second).failureReason()).isEqualTo("NO_USABLE_CANDIDATE");
+      verify(repository, never()).claim(eq("recovery:" + second.key()), any(), anyInt());
+      verify(search, never()).searchRejectedCandidates(any(), any(), any());
+    } finally {
+      Thread.interrupted();
+    }
+  }
+
+  @Test
+  void genuineEmptySearchDoesNotSpendRecoveryBudget() {
+    when(repository.claim(second.key(), NOW, 18)).thenReturn(Optional.of(UUID.randomUUID()));
+    when(search.search(eq(second), any())).thenReturn(List.of());
+    assertThat(service.collect(second).status()).isEqualTo(PortfolioNewsCollection.Status.EMPTY);
+    verify(repository, times(1)).claim(anyString(), any(), anyInt());
+    verify(search, never()).searchRejectedCandidates(any(), any(), any());
+    verifyNoInteractions(documents);
+  }
+
+  @Test
   void failedSourcesTriggerOneSeparatelyReservedRecoveryAndPreserveReadableSources() {
     UUID firstRun = UUID.randomUUID(), recoveryRun = UUID.randomUUID();
     var good = "https://press.example/one";
@@ -204,6 +300,8 @@ class PortfolioNewsCollectionServiceTest {
     order.verify(repository).claim(first.key(), NOW, 18);
     order.verify(search).search(first, LocalDate.of(2026, 11, 25));
     verifyNoInteractions(documents);
+    verify(search, never()).searchRejectedCandidates(any(), any(), any());
+    verify(repository, never()).claim(eq("recovery:" + first.key()), any(), anyInt());
     verify(repository).deleteExpired(NOW.minus(Duration.ofDays(7)));
   }
 

@@ -45,11 +45,11 @@ public class PortfolioNewsSearchClient {
   }
 
   public List<String> search(PortfolioNewsTarget target, LocalDate today) {
-    return search(target, today, false, List.of(), List.of());
+    return search(target, today, false, List.of(), List.of(), List.of());
   }
 
   public List<String> searchIdentity(PortfolioNewsTarget target, LocalDate today) {
-    return search(target, today, true, List.of(), List.of());
+    return search(target, today, true, List.of(), List.of(), List.of());
   }
 
   public List<String> searchAlternative(
@@ -57,7 +57,26 @@ public class PortfolioNewsSearchClient {
       LocalDate today,
       List<String> unavailableUrls,
       List<String> usedUrls) {
-    return search(target, today, false, unavailableUrls, usedUrls);
+    return search(target, today, false, unavailableUrls, usedUrls, List.of());
+  }
+
+  public List<String> searchRejectedCandidates(
+      PortfolioNewsTarget target, LocalDate today, CandidatesRejected failure) {
+    return search(target, today, false, List.of(), List.of(), failure.reasons());
+  }
+
+  /** 후보 검증 탈락만 구분한다. HTTP·파싱·검색 도구 오류는 재검색 대상으로 바꾸지 않는다. */
+  public static final class CandidatesRejected extends BusinessException {
+    private final List<String> reasons;
+
+    public CandidatesRejected(List<String> reasons) {
+      super(ExternalErrorCode.AI_PORTFOLIO_ANALYSIS_FAILED);
+      this.reasons = List.copyOf(reasons);
+    }
+
+    public List<String> reasons() {
+      return reasons;
+    }
   }
 
   private List<String> search(
@@ -65,7 +84,8 @@ public class PortfolioNewsSearchClient {
       LocalDate today,
       boolean identity,
       List<String> unavailableUrls,
-      List<String> usedUrls) {
+      List<String> usedUrls,
+      List<String> rejectionReasons) {
     if (apiKey.isBlank()) throw invalidResponse("MISSING_API_KEY");
     var excludedHosts =
         unavailableUrls.stream()
@@ -117,13 +137,15 @@ public class PortfolioNewsSearchClient {
             서로 다른 호스트의 원문을 우선하고 같은 호스트는 최대 1개만 선택하세요. excludedHosts와 그 하위 호스트, excludedUrls는 본문 수집 실패 또는 이미 확인한 출처이므로 다시 선택하지 마세요.
             기업 발표를 독립 언론의 확인으로 취급하지 마세요. 같은 보도자료의 전재만으로 후보를 채우지 마세요.
             실제 웹 검색에서 확인한 개별 원문 URL을 최대 3개 반환하세요. 목록·홈·검색 요약 URL을 제외하세요.
+            previousCandidateFailures가 있으면 이전 후보 검증 실패를 보완하는 재검색입니다. INVALID_ARTICLE_URL은 목록·홈 또는 유효하지 않은 주소, UNCONSULTED_URL은 검색에서 확인되지 않은 주소라는 뜻입니다.
+            이 경우 검색어를 구체화해 개별 기사를 다시 검색하고 검색 도구가 반환한 주소를 그대로 선택하세요. URL을 추측·조합·번역하거나 검증 실패를 뉴스 없음으로 해석하지 마세요. 날짜 범위와 출처 검증 조건은 그대로 유지하세요.
             관련 원문을 찾지 못한 경우에만 urls를 빈 배열로 반환하세요. 주소를 만들어내지 마세요.
             """),
             Map.entry(
                 "input",
                 identity
                     ? MAPPER.createObjectNode().put("query", target.query()).toString()
-                    : input(target, today, excludedHosts, excludedUrls)),
+                    : input(target, today, excludedHosts, excludedUrls, rejectionReasons)),
             Map.entry(
                 "text",
                 Map.of(
@@ -154,12 +176,15 @@ public class PortfolioNewsSearchClient {
       PortfolioNewsTarget target,
       LocalDate today,
       Set<String> excludedHosts,
-      Set<String> excludedUrls) {
+      Set<String> excludedUrls,
+      List<String> rejectionReasons) {
     return MAPPER
         .createObjectNode()
         .put("query", target.query())
         .put("from", today.minusDays(2).toString())
         .put("through", today.toString())
+        .<com.fasterxml.jackson.databind.node.ObjectNode>set(
+            "previousCandidateFailures", MAPPER.valueToTree(rejectionReasons))
         .<com.fasterxml.jackson.databind.node.ObjectNode>set(
             "excludedHosts", MAPPER.valueToTree(excludedHosts.stream().sorted().toList()))
         .<com.fasterxml.jackson.databind.node.ObjectNode>set(
@@ -208,6 +233,7 @@ public class PortfolioNewsSearchClient {
       if (parsed == null) throw invalidResponse("EMPTY_OUTPUT");
       JsonNode urls = parsed.path("urls");
       if (!urls.isArray() || urls.size() > MAX_SOURCES) throw invalidResponse("INVALID_URL_ARRAY");
+      var rejectedReasons = new LinkedHashSet<String>();
       var selected = new LinkedHashSet<String>();
       var hosts = new LinkedHashSet<String>();
       for (var url : urls) {
@@ -217,6 +243,7 @@ public class PortfolioNewsSearchClient {
                 : !consulted.contains(normalize(url.asText())) ? "UNCONSULTED_URL" : null;
         if (reason != null) {
           if (identity) throw invalidResponse(reason);
+          rejectedReasons.add(reason);
           rejected(reason);
           continue;
         }
@@ -224,6 +251,7 @@ public class PortfolioNewsSearchClient {
         String host = host(value);
         if (excludedUrls.contains(value)
             || excludedHosts.stream().anyMatch(h -> host.equals(h) || host.endsWith("." + h))) {
+          rejectedReasons.add("EXCLUDED_SOURCE");
           rejected("EXCLUDED_SOURCE");
           continue;
         }
@@ -233,7 +261,10 @@ public class PortfolioNewsSearchClient {
         }
         selected.add(value);
       }
-      if (!urls.isEmpty() && selected.isEmpty()) throw invalidResponse("NO_USABLE_CANDIDATE");
+      if (!urls.isEmpty() && selected.isEmpty()) {
+        validationFailed("NO_USABLE_CANDIDATE");
+        throw new CandidatesRejected(List.copyOf(rejectedReasons));
+      }
       return List.copyOf(selected);
     } catch (JsonProcessingException exception) {
       throw invalidResponse("INVALID_JSON");
@@ -269,11 +300,15 @@ public class PortfolioNewsSearchClient {
   }
 
   private BusinessException invalidResponse(String reason) {
+    validationFailed(reason);
+    return new BusinessException(ExternalErrorCode.AI_PORTFOLIO_ANALYSIS_FAILED);
+  }
+
+  private void validationFailed(String reason) {
     log.atWarn()
         .addKeyValue("event", "portfolio.news.search.validation.failed")
         .addKeyValue("reason", reason)
         .addKeyValue("model", model)
         .log("포트폴리오 뉴스 검색 응답 검증 실패");
-    return new BusinessException(ExternalErrorCode.AI_PORTFOLIO_ANALYSIS_FAILED);
   }
 }

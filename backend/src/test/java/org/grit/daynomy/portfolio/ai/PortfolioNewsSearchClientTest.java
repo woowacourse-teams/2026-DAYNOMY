@@ -41,6 +41,55 @@ class PortfolioNewsSearchClientTest {
   }
 
   @Test
+  void rejectedCandidatesExposeSafeReasonsAndRecoveryKeepsOriginalValidation() throws Exception {
+    server.enqueue(
+        new MockResponse()
+            .setBody(
+                response(
+                    "completed",
+                    true,
+                    "completed",
+                    List.of(),
+                    "{\"urls\":[\"https://example.com/\",\"https://example.com/invented?token=secret\"]}")));
+    var failure =
+        catchThrowableOfType(
+            () -> client.search(target, date), PortfolioNewsSearchClient.CandidatesRejected.class);
+    assertThat(failure.reasons()).containsExactly("INVALID_ARTICLE_URL", "UNCONSULTED_URL");
+    server.takeRequest(1, TimeUnit.SECONDS);
+    var valid = "https://press.example/verified-article";
+    server.enqueue(
+        new MockResponse()
+            .setBody(
+                response(
+                    "completed",
+                    true,
+                    "completed",
+                    List.of(valid),
+                    mapper.writeValueAsString(Map.of("urls", List.of(valid))))));
+    assertThat(client.searchRejectedCandidates(target, date, failure)).containsExactly(valid);
+    var request = mapper.readTree(server.takeRequest(1, TimeUnit.SECONDS).getBody().readUtf8());
+    var input = mapper.readTree(request.path("input").asText());
+    assertThat(input.path("previousCandidateFailures").toString())
+        .contains("INVALID_ARTICLE_URL", "UNCONSULTED_URL")
+        .doesNotContain("secret");
+    assertThat(input.path("from").asText()).isEqualTo("2026-11-23");
+    assertThat(input.path("through").asText()).isEqualTo("2026-11-25");
+    assertThat(request.path("max_tool_calls").asInt()).isEqualTo(2);
+    assertThat(request.path("instructions").asText()).contains("검색 도구가 반환한 주소를 그대로");
+    server.enqueue(
+        new MockResponse()
+            .setBody(
+                response(
+                    "completed",
+                    true,
+                    "completed",
+                    List.of(),
+                    mapper.writeValueAsString(Map.of("urls", List.of(valid))))));
+    assertThatThrownBy(() -> client.searchRejectedCandidates(target, date, failure))
+        .isInstanceOf(PortfolioNewsSearchClient.CandidatesRejected.class);
+  }
+
+  @Test
   void acceptsOnlyConsultedArticleUrlsAndBoundsSearchWork() throws Exception {
     server.enqueue(
         new MockResponse()
