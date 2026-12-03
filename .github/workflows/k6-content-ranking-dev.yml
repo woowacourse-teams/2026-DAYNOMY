@@ -42,7 +42,7 @@ jobs:
     with:
       scenario: news-content-rankings
       profile: ${{ inputs.profile }}
-      custom_rps: ${{ inputs.custom_rps }}
-      period_days: ${{ inputs.period_days }}
+      custom_rps: ${{ fromJSON(inputs.custom_rps) }}
+      period_days: ${{ fromJSON(inputs.period_days) }}
       run_label: ${{ inputs.run_label }}
     secrets: inherit

@@ -54,7 +54,7 @@ jobs:
     with:
       scenario: ${{ inputs.scenario }}
       profile: ${{ inputs.profile }}
-      custom_rps: ${{ inputs.custom_rps }}
+      custom_rps: ${{ fromJSON(inputs.custom_rps) }}
       target: ${{ inputs.target }}
       confirm_write: ${{ inputs.confirm_write }}
       run_label: ${{ inputs.run_label }}
