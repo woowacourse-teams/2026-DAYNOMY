@@ -59,7 +59,7 @@ jobs:
     with:
       scenario: ${{ inputs.scenario }}
       profile: ${{ inputs.profile }}
-      custom_rps: ${{ inputs.custom_rps }}
+      custom_rps: ${{ fromJSON(inputs.custom_rps) }}
       reference_date: ${{ inputs.reference_date }}
       trade_months_ago: ${{ inputs.trade_months_ago }}
       confirm_write: ${{ inputs.confirm_write }}

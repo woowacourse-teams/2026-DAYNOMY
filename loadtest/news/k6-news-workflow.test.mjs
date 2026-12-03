@@ -178,6 +178,23 @@ test('profile choices match each task supported range', () => {
   );
 });
 
+test('numeric dispatch inputs keep their type when forwarded to the reusable workflow', () => {
+  for (const source of Object.values(wrappers)) {
+    assert.match(
+      source,
+      /^      custom_rps: \$\{\{ fromJSON\(inputs\.custom_rps\) \}\}$/m,
+    );
+    assert.doesNotMatch(
+      source,
+      /^      custom_rps: \$\{\{ inputs\.custom_rps \}\}$/m,
+    );
+  }
+  assert.match(
+    wrappers.contentRanking,
+    /^      period_days: \$\{\{ fromJSON\(inputs\.period_days\) \}\}$/m,
+  );
+});
+
 test('safe defaults and documented required inputs reach the resolver', () => {
   assert.doesNotThrow(() =>
     resolveLoadtest({
