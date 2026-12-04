@@ -13,7 +13,7 @@ class PortfolioGroundedAnalysisInputTest {
   @Test
   void sameInputsProduceStableVersionAndChangedNewsOrCorrectionInvalidatesIt() {
     var original = input("original fact", null, "90");
-    assertThat(original.cacheVersion()).startsWith("grounded-v2-");
+    assertThat(original.cacheVersion()).startsWith("grounded-v3-");
     assertThat(input("original fact", null, "90").cacheVersion())
         .isEqualTo(original.cacheVersion());
     assertThat(input("new fact", null, "90").cacheVersion()).isNotEqualTo(original.cacheVersion());
