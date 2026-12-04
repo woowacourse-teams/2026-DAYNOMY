@@ -52,17 +52,18 @@ public record PortfolioNewsEvent(
       PortfolioNewsCollection.Source source, Draft draft, LocalDate today) {
     if (draft.subject() == null
         || draft.subject().strip().length() < 2
-        || draft.subject().length() > 200
-        || draft.kind() == null) throw invalid("INVALID_SUBJECT");
+        || draft.subject().length() > 200) throw invalid("INVALID_SUBJECT");
+    if (draft.kind() == null) throw invalid("INVALID_EVENT_KIND");
     if (draft.factQuote() == null
         || draft.factQuote().length() < 20
         || draft.factQuote().length() > 1200) throw invalid("INVALID_FACT_QUOTE");
     if (draft.identityQuote() == null
         || normalize(draft.identityQuote()).length() < 20
-        || draft.identityQuote().length() > 300
-        || !normalize(draft.factQuote()).contains(normalize(draft.identityQuote()))
-        || !normalize(draft.factQuote()).contains(normalize(draft.subject())))
-      throw invalid("INVALID_EVENT_IDENTITY");
+        || draft.identityQuote().length() > 300) throw invalid("INVALID_IDENTITY_LENGTH");
+    if (!normalize(draft.factQuote()).contains(normalize(draft.identityQuote())))
+      throw invalid("IDENTITY_NOT_IN_FACT");
+    if (!normalize(draft.factQuote()).contains(normalize(draft.subject())))
+      throw invalid("SUBJECT_NOT_IN_FACT");
     if ((source.publishedOn() != null && source.publishedOn().isAfter(today))
         || (draft.occurredOn() != null && draft.occurredOn().isAfter(today)))
       throw invalid("INVALID_EVENT_DATE");

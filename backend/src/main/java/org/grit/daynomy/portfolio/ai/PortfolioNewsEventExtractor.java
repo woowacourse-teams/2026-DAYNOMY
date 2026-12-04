@@ -42,7 +42,7 @@ public class PortfolioNewsEventExtractor {
   }
 
   public String version() {
-    return "portfolio-events-v7/" + model;
+    return "portfolio-events-v8/" + model;
   }
 
   public List<PortfolioNewsEvent> extract(PortfolioNewsCollection.Source source, LocalDate today) {
@@ -199,82 +199,143 @@ public class PortfolioNewsEventExtractor {
         throw invalid("INVALID_EVENT_ARRAY");
       var quotes = quotes(source);
       var events = new ArrayList<PortfolioNewsEvent>();
+      String firstFailure = null;
+      int candidateIndex = 0;
+      int rejectedCount = 0;
       for (var item : parsed.path("events")) {
-        String date = text(item, "occurredOn", true);
-        String fact = referencedQuote(item, "factReference", quotes, false);
-        String identity = text(item, "identityQuote", false);
-        // 식별 문구는 원문 사실의 키일 뿐 별도 사실이 아니다. 정정 연결에는 추측한 키를 사용하지 않는다.
-        String correction = referencedQuote(item, "correctionReference", quotes, true);
-        if (correction == null
-            && (identity.strip().length() < 20
-                || identity.length() > 300
-                || !fact.contains(identity))) {
-          identity = fact.substring(0, Math.min(300, fact.length())).strip();
-        }
-        var draft =
-            new PortfolioNewsEvent.Draft(
-                text(item, "subject", false),
-                PortfolioNewsEvent.Kind.valueOf(text(item, "kind", false)),
-                date == null ? null : LocalDate.parse(date),
-                identity,
-                fact,
-                correction);
+        candidateIndex++;
         PortfolioNewsEvent event;
         try {
-          event = PortfolioNewsEvent.verify(source, draft, today);
-        } catch (IllegalArgumentException failure) {
-          boolean futureDate =
-              "INVALID_EVENT_DATE".equals(failure.getMessage())
-                  && draft.occurredOn() != null
-                  && draft.occurredOn().isAfter(today);
-          if (draft.occurredOn() == null
-              || (!"EVENT_DATE_UNVERIFIED".equals(failure.getMessage()) && !futureDate))
-            throw failure;
-          // 발표된 계획은 원문 그대로 유지한다. 미래 예정일·입증하지 못한 날짜를 발생일로 저장하지 않는다.
-          event =
-              PortfolioNewsEvent.verify(
-                  source,
-                  new PortfolioNewsEvent.Draft(
-                      draft.subject(),
-                      draft.kind(),
-                      null,
-                      draft.identityQuote(),
-                      draft.factQuote(),
-                      draft.correctionQuote()),
-                  today);
-          log.atInfo()
-              .addKeyValue("event", "portfolio.news.events.date.unverified")
-              .addKeyValue("reason", futureDate ? "FUTURE_EVENT_DATE" : "EVENT_DATE_UNVERIFIED")
-              .log("확인되지 않은 사건일 제외, 원문 사실 재검증 완료");
+          event = parseEvent(item, source, today, quotes);
+        } catch (ExtractionFailure
+            | IllegalArgumentException
+            | java.time.DateTimeException failure) {
+          String reason = rejectionReason(failure);
+          if (firstFailure == null) firstFailure = reason;
+          rejectedCount++;
+          log.atWarn()
+              .addKeyValue("event", "portfolio.news.event.rejected")
+              .addKeyValue("sourceKey", source.key())
+              .addKeyValue("candidateIndex", candidateIndex)
+              .addKeyValue("reason", reason)
+              .log("포트폴리오 사건 후보 검증 실패");
+          continue;
         }
-        // 같은 키의 다른 주장도 임의로 덮어쓰지 않는다. 원문당 사건 후보를 명확하게 다시 추출하게 한다.
-        String key = event.key();
-        if (events.stream().anyMatch(existing -> existing.key().equals(key)))
-          throw invalid("DUPLICATE_EVENT");
         events.add(event);
       }
-      return List.copyOf(events);
+      // 완전히 같은 사건은 한 번만 저장하고, 같은 식별자에 서로 다른 주장이 있으면
+      // 해당 식별자의 후보만 제외한다. 다른 정상 사건에는 영향을 주지 않는다.
+      var conflicts =
+          events.stream()
+              .filter(
+                  event ->
+                      events.stream()
+                          .anyMatch(
+                              other -> event.key().equals(other.key()) && !event.equals(other)))
+              .map(PortfolioNewsEvent::key)
+              .collect(java.util.stream.Collectors.toSet());
+      if (!conflicts.isEmpty()) {
+        int conflictingCount =
+            (int) events.stream().filter(e -> conflicts.contains(e.key())).count();
+        rejectedCount += conflictingCount;
+        if (firstFailure == null) firstFailure = "CONFLICTING_EVENT";
+        events.removeIf(event -> conflicts.contains(event.key()));
+        log.atWarn()
+            .addKeyValue("event", "portfolio.news.events.conflict.rejected")
+            .addKeyValue("sourceKey", source.key())
+            .addKeyValue("rejectedCount", conflictingCount)
+            .addKeyValue("reason", "CONFLICTING_EVENT")
+            .log("동일 사건 식별자의 상충 후보 제외");
+      }
+      var accepted = events.stream().distinct().toList();
+      log.atInfo()
+          .addKeyValue("event", "portfolio.news.events.validation.completed")
+          .addKeyValue("sourceKey", source.key())
+          .addKeyValue("candidateCount", candidateIndex)
+          .addKeyValue("acceptedCount", accepted.size())
+          .addKeyValue("rejectedCount", rejectedCount)
+          .log("포트폴리오 사건 후보 검증 완료");
+      if (events.isEmpty() && firstFailure != null) throw invalid(firstFailure);
+      return accepted;
     } catch (JsonProcessingException failure) {
       throw invalid("INVALID_JSON");
-    } catch (java.time.DateTimeException failure) {
-      throw invalid("INVALID_EVENT_DATE");
-    } catch (IllegalArgumentException failure) {
-      var allowed =
-          java.util.Set.of(
-              "INVALID_SUBJECT",
-              "INVALID_FACT_QUOTE",
-              "INVALID_EVENT_IDENTITY",
-              "INVALID_EVENT_DATE",
-              "PUBLICATION_DATE_UNVERIFIED",
-              "QUOTE_NOT_IN_ARTICLE",
-              "EVENT_DATE_UNVERIFIED",
-              "PERIOD_UNVERIFIED",
-              "CORRECTION_UNVERIFIED");
-      throw invalid(
-          allowed.contains(java.util.Objects.toString(failure.getMessage(), ""))
-              ? failure.getMessage()
-              : "INVALID_EVENT_VALUE");
     }
+  }
+
+  private PortfolioNewsEvent parseEvent(
+      JsonNode item,
+      PortfolioNewsCollection.Source source,
+      LocalDate today,
+      Map<String, String> quotes) {
+    String date = text(item, "occurredOn", true);
+    String fact = referencedQuote(item, "factReference", quotes, false);
+    String identity = text(item, "identityQuote", false);
+    // 식별 문구는 원문 사실의 키일 뿐 별도 사실이 아니다. 정정 연결에는 추측한 키를 사용하지 않는다.
+    String correction = referencedQuote(item, "correctionReference", quotes, true);
+    if (correction == null
+        && (identity.strip().length() < 20
+            || identity.length() > 300
+            || !fact.contains(identity))) {
+      identity = fact.substring(0, Math.min(300, fact.length())).strip();
+    }
+    var draft =
+        new PortfolioNewsEvent.Draft(
+            text(item, "subject", false),
+            PortfolioNewsEvent.Kind.valueOf(text(item, "kind", false)),
+            date == null ? null : LocalDate.parse(date),
+            identity,
+            fact,
+            correction);
+    PortfolioNewsEvent event;
+    try {
+      event = PortfolioNewsEvent.verify(source, draft, today);
+    } catch (IllegalArgumentException failure) {
+      boolean futureDate =
+          "INVALID_EVENT_DATE".equals(failure.getMessage())
+              && draft.occurredOn() != null
+              && draft.occurredOn().isAfter(today);
+      if (draft.occurredOn() == null
+          || (!"EVENT_DATE_UNVERIFIED".equals(failure.getMessage()) && !futureDate)) throw failure;
+      // 발표된 계획은 원문 그대로 유지한다. 미래 예정일·입증하지 못한 날짜를 발생일로 저장하지 않는다.
+      event =
+          PortfolioNewsEvent.verify(
+              source,
+              new PortfolioNewsEvent.Draft(
+                  draft.subject(),
+                  draft.kind(),
+                  null,
+                  draft.identityQuote(),
+                  draft.factQuote(),
+                  draft.correctionQuote()),
+              today);
+      log.atInfo()
+          .addKeyValue("event", "portfolio.news.events.date.unverified")
+          .addKeyValue("reason", futureDate ? "FUTURE_EVENT_DATE" : "EVENT_DATE_UNVERIFIED")
+          .log("확인되지 않은 사건일 제외, 원문 사실 재검증 완료");
+    }
+    return event;
+  }
+
+  private String rejectionReason(RuntimeException failure) {
+    if (failure instanceof ExtractionFailure extraction) return extraction.reason();
+    if (failure instanceof java.time.DateTimeException) return "INVALID_EVENT_DATE";
+    var allowed =
+        java.util.Set.of(
+            "INVALID_SUBJECT",
+            "INVALID_EVENT_KIND",
+            "INVALID_FACT_QUOTE",
+            "INVALID_IDENTITY_LENGTH",
+            "IDENTITY_NOT_IN_FACT",
+            "SUBJECT_NOT_IN_FACT",
+            "INVALID_EVENT_DATE",
+            "PUBLICATION_DATE_UNVERIFIED",
+            "QUOTE_NOT_IN_ARTICLE",
+            "EVENT_DATE_UNVERIFIED",
+            "PERIOD_UNVERIFIED",
+            "CORRECTION_UNVERIFIED");
+    return allowed.contains(java.util.Objects.toString(failure.getMessage(), ""))
+        ? failure.getMessage()
+        : "INVALID_EVENT_VALUE";
   }
 
   private String text(JsonNode node, String name, boolean nullable) {

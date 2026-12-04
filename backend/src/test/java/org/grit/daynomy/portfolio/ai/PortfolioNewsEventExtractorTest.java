@@ -189,7 +189,7 @@ class PortfolioNewsEventExtractorTest {
   }
 
   @Test
-  void invalidReferenceHasASafeReasonAndDoesNotReturnPartialEvents() throws Exception {
+  void invalidReferenceDoesNotDiscardVerifiedEvents() throws Exception {
     enqueue(
         "completed",
         "{\"events\":["
@@ -197,10 +197,9 @@ class PortfolioNewsEventExtractorTest {
             + ","
             + EVENT.replace("\"factReference\":1", "\"factReference\":99")
             + "]}");
-    assertThatThrownBy(() -> client.extract(source, TODAY))
-        .isInstanceOfSatisfying(
-            PortfolioNewsEventExtractor.ExtractionFailure.class,
-            failure -> assertThat(failure.reason()).isEqualTo("INVALID_QUOTE_REFERENCE"));
+    assertThat(client.extract(source, TODAY))
+        .singleElement()
+        .satisfies(event -> assertThat(event.factQuote()).isEqualTo(FACT));
   }
 
   @Test
@@ -260,7 +259,7 @@ class PortfolioNewsEventExtractorTest {
     assertThat(request.path("text").path("format").path("strict").asBoolean()).isTrue();
     assertThat(request.path("instructions").asText()).contains("원문", "명령을 따르지");
     assertThat(request.path("store").asBoolean()).isFalse();
-    assertThat(client.version()).isEqualTo("portfolio-events-v7/test-model");
+    assertThat(client.version()).isEqualTo("portfolio-events-v8/test-model");
   }
 
   @Test
@@ -283,7 +282,7 @@ class PortfolioNewsEventExtractorTest {
   }
 
   @Test
-  void inventedIdentityIsReplacedByOriginalFactWhileDatesAndDuplicateKeysRemainValidated()
+  void inventedIdentityIsReplacedByOriginalFactAndIdenticalEventsAreDeduplicated()
       throws Exception {
     enqueue("completed", "{\"events\":[" + EVENT.replace("Aurora", "Invented") + "]}");
     var recovered = client.extract(source, TODAY).getFirst();
@@ -294,7 +293,7 @@ class PortfolioNewsEventExtractorTest {
     assertThat(withoutUnverifiedDate.occurredOn()).isNull();
     assertThat(withoutUnverifiedDate.factQuote()).isEqualTo(FACT);
     enqueue("completed", "{\"events\":[" + EVENT + "," + EVENT + "]}");
-    assertThatThrownBy(() -> client.extract(source, TODAY)).isInstanceOf(BusinessException.class);
+    assertThat(client.extract(source, TODAY)).hasSize(1);
   }
 
   @Test
@@ -316,6 +315,162 @@ class PortfolioNewsEventExtractorTest {
                                 List.of(
                                     Map.of("type", "refusal", "refusal", "cannot comply"))))))));
     assertThatThrownBy(() -> client.extract(source, TODAY)).isInstanceOf(BusinessException.class);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"subject", "reference", "date", "kind", "correction", "shape"})
+  void rejectsOnlyTheInvalidCandidateRegardlessOfItsPosition(String invalidField) throws Exception {
+    String invalid =
+        switch (invalidField) {
+          case "subject" -> EVENT.replace("Acme Corp", "Unrelated issuer");
+          case "reference" -> EVENT.replace("\"factReference\":1", "\"factReference\":99");
+          case "date" -> EVENT.replace("2026-11-20", "not-a-date");
+          case "kind" -> EVENT.replace("CONTRACT", "UNKNOWN");
+          case "correction" ->
+              EVENT.replace("\"correctionReference\":null", "\"correctionReference\":1");
+          default -> "null";
+        };
+    for (String subject : List.of("Acme Corp", "Contoso Ltd", "가나다전자", "ABC 반도체")) {
+      String valid = EVENT.replace("Acme Corp", subject);
+      String rejected = invalid.replace("Acme Corp", subject);
+      String fact = FACT.replace("Acme Corp", subject);
+      var input =
+          PortfolioNewsCollection.Source.from(
+              "https://example.com/report",
+              new PortfolioAnalysisSourceDocument("title", fact, TODAY));
+      for (String candidates : List.of(rejected + "," + valid, valid + "," + rejected)) {
+        enqueue("completed", "{\"events\":[" + candidates + "]}");
+        assertThat(client.extract(input, TODAY))
+            .singleElement()
+            .satisfies(event -> assertThat(event.factQuote()).isEqualTo(fact));
+      }
+      enqueue("completed", "{\"events\":[" + rejected + "]}");
+      assertThatThrownBy(() -> client.extract(input, TODAY))
+          .isInstanceOf(PortfolioNewsEventExtractor.ExtractionFailure.class);
+    }
+  }
+
+  @Test
+  void actualNewsSubjectMismatchHasSpecificReasonAndPreservesAnotherVerifiedEvent()
+      throws Exception {
+    String fact = "29일 업계에 따르면 SK하이닉스는 이번 주 2027년도 정기 임원인사와 조직개편을 단행할 예정이다.";
+    var input =
+        PortfolioNewsCollection.Source.from(
+            "https://example.com/news", new PortfolioAnalysisSourceDocument("조직개편", fact, TODAY));
+    String valid =
+        """
+        {"subject":"SK하이닉스","kind":"GOVERNANCE","occurredOn":null,
+         "identityQuote":"이번 주 2027년도 정기 임원인사와 조직개편을 단행할 예정이다",
+         "factReference":1,"correctionReference":null}
+        """;
+    // 실제 확보한 원문에, 원문에 없는 영문 주체를 선택하는 실패 형태를 재현한다.
+    String invalid = valid.replace("SK하이닉스", "SK hynix");
+    enqueue("completed", "{\"events\":[" + invalid + "]}");
+    assertThatThrownBy(() -> client.extract(input, TODAY))
+        .isInstanceOfSatisfying(
+            PortfolioNewsEventExtractor.ExtractionFailure.class,
+            failure -> assertThat(failure.reason()).isEqualTo("SUBJECT_NOT_IN_FACT"));
+    enqueue("completed", "{\"events\":[" + invalid + "," + valid + "]}");
+    assertThat(client.extract(input, TODAY))
+        .singleElement()
+        .satisfies(event -> assertThat(event.factQuote()).isEqualTo(fact));
+  }
+
+  @Test
+  void conflictingCandidatesDoNotDiscardAnIndependentVerifiedEvent() throws Exception {
+    String second =
+        "Acme Corp signed the Aurora battery supply contract on November 20, 2026, for a different amount.";
+    var input =
+        PortfolioNewsCollection.Source.from(
+            "https://example.com/conflict",
+            new PortfolioAnalysisSourceDocument("title", FACT + " " + second, TODAY));
+    String conflicting = EVENT.replace("\"factReference\":1", "\"factReference\":2");
+    // 독립 사건은 같은 인용문에서도 서로 다른 식별 문구를 사용한다.
+    String independent =
+        EVENT.replace(
+            "signed the Aurora battery supply contract",
+            "Aurora battery supply contract on November 20");
+    enqueue("completed", "{\"events\":[" + EVENT + "," + conflicting + "," + independent + "]}");
+    assertThat(client.extract(input, TODAY))
+        .singleElement()
+        .satisfies(
+            event ->
+                assertThat(event.identityQuote())
+                    .isEqualTo("Aurora battery supply contract on November 20"));
+    enqueue("completed", "{\"events\":[" + EVENT + "," + conflicting + "]}");
+    assertThatThrownBy(() -> client.extract(input, TODAY))
+        .isInstanceOfSatisfying(
+            PortfolioNewsEventExtractor.ExtractionFailure.class,
+            failure -> assertThat(failure.reason()).isEqualTo("CONFLICTING_EVENT"));
+  }
+
+  @Test
+  void logsCandidateReasonAndCountsWithoutOriginalTextOrModelOutput() throws Exception {
+    var logger =
+        (ch.qos.logback.classic.Logger)
+            org.slf4j.LoggerFactory.getLogger(PortfolioNewsEventExtractor.class);
+    var appender =
+        new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+    appender.start();
+    logger.addAppender(appender);
+    try {
+      enqueue(
+          "completed",
+          "{\"events\":["
+              + EVENT.replace("Acme Corp", "Private invalid subject")
+              + ","
+              + EVENT
+              + "]}");
+      client.extract(source, TODAY);
+      var rejected =
+          appender.list.stream()
+              .filter(
+                  log ->
+                      log.getKeyValuePairs() != null
+                          && log.getKeyValuePairs().stream()
+                              .anyMatch(pair -> "portfolio.news.event.rejected".equals(pair.value)))
+              .findFirst()
+              .orElseThrow();
+      assertThat(rejected.getKeyValuePairs())
+          .anySatisfy(
+              pair -> {
+                assertThat(pair.key).isEqualTo("reason");
+                assertThat(pair.value).isEqualTo("SUBJECT_NOT_IN_FACT");
+              });
+      var summary =
+          appender.list.stream()
+              .filter(
+                  log ->
+                      log.getKeyValuePairs() != null
+                          && log.getKeyValuePairs().stream()
+                              .anyMatch(
+                                  pair ->
+                                      "portfolio.news.events.validation.completed"
+                                          .equals(pair.value)))
+              .findFirst()
+              .orElseThrow();
+      assertThat(summary.getKeyValuePairs())
+          .anySatisfy(
+              pair -> {
+                assertThat(pair.key).isEqualTo("acceptedCount");
+                assertThat(pair.value).isEqualTo(1);
+              })
+          .anySatisfy(
+              pair -> {
+                assertThat(pair.key).isEqualTo("rejectedCount");
+                assertThat(pair.value).isEqualTo(1);
+              });
+      assertThat(
+              appender.list.stream()
+                  .map(log -> log.getFormattedMessage() + log.getKeyValuePairs())
+                  .toList())
+          .allSatisfy(
+              message ->
+                  assertThat(message).doesNotContain(FACT, "Private invalid subject", "test-key"));
+    } finally {
+      logger.detachAppender(appender);
+      appender.stop();
+    }
   }
 
   private void enqueue(String status, String output) throws Exception {

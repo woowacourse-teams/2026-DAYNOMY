@@ -13,6 +13,33 @@ class PortfolioNewsEventTest {
   private static final String IDENTITY = "signed the Aurora battery supply contract";
 
   @Test
+  void distinguishesIdentityLengthFromIdentityMismatchAndSubjectMismatch() {
+    assertThatThrownBy(
+            () -> verify("https://example.com/one", FACT, draft("short", FACT, OCCURRED, null)))
+        .hasMessage("INVALID_IDENTITY_LENGTH");
+    assertThatThrownBy(
+            () ->
+                verify(
+                    "https://example.com/one",
+                    FACT,
+                    draft("a completely invented identity phrase", FACT, OCCURRED, null)))
+        .hasMessage("IDENTITY_NOT_IN_FACT");
+    assertThatThrownBy(
+            () ->
+                verify(
+                    "https://example.com/one",
+                    FACT,
+                    new PortfolioNewsEvent.Draft(
+                        "Unrelated issuer",
+                        PortfolioNewsEvent.Kind.CONTRACT,
+                        OCCURRED,
+                        IDENTITY,
+                        FACT,
+                        null)))
+        .hasMessage("SUBJECT_NOT_IN_FACT");
+  }
+
+  @Test
   void matchingIdentityDateAndSubjectMergeButDifferentContractsDoNot() {
     var first = verify("https://example.com/one", FACT, draft(IDENTITY, FACT, OCCURRED, null));
     var copy = verify("https://media.example.com/two", FACT, draft(IDENTITY, FACT, OCCURRED, null));
