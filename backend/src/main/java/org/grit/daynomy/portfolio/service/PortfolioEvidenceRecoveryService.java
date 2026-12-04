@@ -91,6 +91,10 @@ public class PortfolioEvidenceRecoveryService {
                   event.key(), event.subject(), event.kind().name()),
               match,
               clock.instant());
+          for (var company : identities.relatedCompanies(event.key())) {
+            identities.record(
+                company, PortfolioAssetIdentity.match(company.subject(), assets), clock.instant());
+          }
         }
         log.atInfo()
             .addKeyValue("event", "portfolio.analysis.recovery.completed")

@@ -218,6 +218,62 @@ class PortfolioAssetIdentityRepositoryTest extends SharedDatabaseTest {
     assertThat(events.pending("v1", NOW.plusSeconds(2), 10)).hasSize(1);
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"Acme,Beta", "가나다전자,라마바이오", "ABC 반도체,Delta Inc."})
+  void oneEventLinksMultipleCompaniesWithoutChangingActorOrCrossingEvidenceVersions(String names) {
+    String[] pair = names.split(",");
+    var first = asset(pair[0], "FIRST");
+    var second = asset(pair[1], "SECOND");
+    var unrelated = asset("Unrelated", "OTHER");
+    em.flush();
+    String body = pair[0] + " and " + pair[1] + " signed a joint battery supply contract.";
+    String url = "https://example.com/joint";
+    var result =
+        PortfolioNewsCollection.collected(
+            List.of(url),
+            Map.of(
+                url,
+                Optional.of(
+                    new PortfolioAnalysisSourceDocument(
+                        "title", body, LocalDate.of(2026, 11, 25)))));
+    var run = collections.claim("asset:" + first.getId(), NOW, 18).orElseThrow();
+    collections.complete(run, result, NOW);
+    var source = result.sources().getFirst();
+    var claim = events.claim(source.key(), "v9", NOW, 18).orElseThrow();
+    var event =
+        PortfolioNewsEvent.verify(
+                source,
+                new PortfolioNewsEvent.Draft(
+                    pair[0] + " and " + pair[1],
+                    PortfolioNewsEvent.Kind.CONTRACT,
+                    null,
+                    "signed a joint battery supply contract",
+                    body,
+                    null),
+                LocalDate.of(2026, 11, 25))
+            .withRelatedCompanies(List.of(pair));
+    assertThat(events.complete(claim, source, "v9", List.of(event), NOW)).isTrue();
+    for (var subject : identities.pending()) {
+      identities.record(
+          subject, PortfolioAssetIdentity.match(subject.subject(), identities.assets()), NOW);
+    }
+    var evidence =
+        events.evidenceForAssets(
+            List.of(first.getId(), second.getId(), unrelated.getId()), "v9", NOW);
+    assertThat(evidence)
+        .extracting(PortfolioNewsEvidence.Candidate::assetId)
+        .containsExactlyInAnyOrder(first.getId(), second.getId());
+    assertThat(evidence)
+        .extracting(PortfolioNewsEvidence.Candidate::subject)
+        .containsOnly(pair[0] + " and " + pair[1]);
+    assertThat(events.evidenceForAssets(List.of(first.getId()), "old-version", NOW)).isEmpty();
+    assertThat(identities.relatedCompanies(event.key())).hasSize(2);
+    jdbc.sql("DELETE FROM portfolio_news_event_evidence WHERE event_key=:key")
+        .param("key", event.key())
+        .update();
+    assertThat(identities.relatedCompanies(event.key())).isEmpty();
+  }
+
   private Asset asset(String name, String code) {
     return em.persist(
         Asset.listedStock(name, code, StockMarket.NASDAQ, null, LocalDate.of(2026, 11, 25)));

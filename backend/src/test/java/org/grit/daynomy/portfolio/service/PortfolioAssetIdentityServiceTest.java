@@ -45,6 +45,29 @@ class PortfolioAssetIdentityServiceTest {
   }
 
   @Test
+  void organizationActorAndMultipleCompaniesAreMatchedSeparatelyWithoutSubstringGuessing() {
+    var other = new PortfolioAssetIdentity(2, "Beta", null, "BETA", "NASDAQ", List.of());
+    var actor =
+        new PortfolioAssetIdentityRepository.Subject("event", "Trade committee", "REGULATION");
+    var company =
+        new PortfolioAssetIdentityRepository.Subject(
+            "event", asset.name(), "REGULATION", "source", "v9");
+    var second =
+        new PortfolioAssetIdentityRepository.Subject("event", "Beta", "REGULATION", "source", "v9");
+    var unknown =
+        new PortfolioAssetIdentityRepository.Subject(
+            "event", "Beta subsidiary", "REGULATION", "source", "v9");
+    when(identities.assets()).thenReturn(List.of(asset, other));
+    when(identities.pending()).thenReturn(List.of(actor, company, second, unknown));
+    service(true).resolve();
+    verify(identities).record(actor, new PortfolioAssetIdentity.Match(null, "UNMATCHED"), NOW);
+    verify(identities).record(company, new PortfolioAssetIdentity.Match(1L, "NAME"), NOW);
+    verify(identities).record(second, new PortfolioAssetIdentity.Match(2L, "NAME"), NOW);
+    verify(identities).record(unknown, new PortfolioAssetIdentity.Match(null, "UNMATCHED"), NOW);
+    verifyNoInteractions(search, documents);
+  }
+
+  @Test
   void disabledDoesNotReadOrCallExternalServices() {
     service(false).resolve();
     verifyNoInteractions(identities, collections, search, documents);

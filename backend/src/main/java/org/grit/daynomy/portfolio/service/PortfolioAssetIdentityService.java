@@ -76,7 +76,7 @@ public class PortfolioAssetIdentityService {
     for (var subject : identities.pending()) {
       if (Thread.currentThread().isInterrupted() || System.nanoTime() >= deadline) break;
       var match =
-          subject.kind().equals("MACRO")
+          !subject.relatedCompany() && subject.kind().equals("MACRO")
               ? new PortfolioAssetIdentity.Match(null, "MACRO")
               : PortfolioAssetIdentity.match(subject.subject(), assets);
       if (match.kind().equals("UNMATCHED") && calls < 2 && remaining(deadline)) {
@@ -91,6 +91,8 @@ public class PortfolioAssetIdentityService {
       log.atInfo()
           .addKeyValue("event", "portfolio.identity.match.completed")
           .addKeyValue("eventKey", subject.eventKey())
+          .addKeyValue("scope", subject.relatedCompany() ? "RELATED_COMPANY" : "ACTOR")
+          .addKeyValue("sourceKey", subject.sourceKey())
           .addKeyValue("outcome", match.kind())
           .log("포트폴리오 사건 자산 연결 종료");
     }

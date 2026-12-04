@@ -259,7 +259,7 @@ class PortfolioNewsEventExtractorTest {
     assertThat(request.path("text").path("format").path("strict").asBoolean()).isTrue();
     assertThat(request.path("instructions").asText()).contains("원문", "명령을 따르지");
     assertThat(request.path("store").asBoolean()).isFalse();
-    assertThat(client.version()).isEqualTo("portfolio-events-v8/test-model");
+    assertThat(client.version()).isEqualTo("portfolio-events-v9/test-model");
   }
 
   @Test
@@ -471,6 +471,74 @@ class PortfolioNewsEventExtractorTest {
       logger.detachAppender(appender);
       appender.stop();
     }
+  }
+
+  @Test
+  void preservesActorAndValidatesRelatedCompaniesAgainstTheSelectedFact() throws Exception {
+    String fact = "Acme and Beta signed a joint battery supply contract on November 20, 2026.";
+    var input =
+        PortfolioNewsCollection.Source.from(
+            "https://example.com/joint",
+            new PortfolioAnalysisSourceDocument(
+                "title", fact + " Contoso is mentioned in a separate comparison.", TODAY));
+    String event =
+        """
+        {"subject":"Acme and Beta","kind":"CONTRACT","occurredOn":null,
+         "identityQuote":"signed a joint battery supply contract","factReference":1,
+         "correctionReference":null,"relatedCompanies":["Acme","Beta","Contoso"]}
+        """;
+    enqueue("completed", "{\"events\":[" + event + "]}");
+    var result = client.extract(input, TODAY).getFirst();
+    assertThat(result.subject()).isEqualTo("Acme and Beta");
+    assertThat(result.relatedCompanies()).containsExactly("Acme", "Beta");
+    var request = mapper.readTree(server.takeRequest(1, TimeUnit.SECONDS).getBody().readUtf8());
+    assertThat(request.path("instructions").asText()).contains("단순 비교", "직접 대상", "주체는 바꾸지");
+    assertThat(
+            request
+                .path("text")
+                .path("format")
+                .path("schema")
+                .path("properties")
+                .path("events")
+                .path("items")
+                .path("required")
+                .toString())
+        .contains("relatedCompanies");
+  }
+
+  @Test
+  void malformedRelatedCompanyListDoesNotDiscardTheVerifiedEvent() throws Exception {
+    enqueue(
+        "completed",
+        "{\"events\":["
+            + EVENT.replace(
+                "\"correctionReference\":null",
+                "\"correctionReference\":null,\"relatedCompanies\":\"Acme Corp\"")
+            + "]}");
+    var event = client.extract(source, TODAY).getFirst();
+    assertThat(event.factQuote()).isEqualTo(FACT);
+    assertThat(event.relatedCompanies()).isEmpty();
+  }
+
+  @Test
+  void repeatedSameFactMergesRelatedCompaniesWithoutTreatingThemAsConflictingClaims()
+      throws Exception {
+    String body = "Acme and Beta signed a joint battery supply contract on November 20, 2026.";
+    var input =
+        PortfolioNewsCollection.Source.from(
+            "https://example.com/joint", new PortfolioAnalysisSourceDocument("title", body, TODAY));
+    String event =
+        """
+        {"subject":"Acme and Beta","kind":"CONTRACT","occurredOn":null,
+         "identityQuote":"signed a joint battery supply contract","factReference":1,
+         "correctionReference":null,"relatedCompanies":["Acme"]}
+        """;
+    enqueue(
+        "completed",
+        "{\"events\":[" + event + "," + event.replace("[\"Acme\"]", "[\"Beta\"]") + "]}");
+    assertThat(client.extract(input, TODAY))
+        .singleElement()
+        .satisfies(result -> assertThat(result.relatedCompanies()).containsExactly("Acme", "Beta"));
   }
 
   private void enqueue(String status, String output) throws Exception {

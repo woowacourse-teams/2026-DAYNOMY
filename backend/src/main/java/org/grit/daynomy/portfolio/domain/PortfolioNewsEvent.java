@@ -6,6 +6,7 @@ import java.security.NoSuchAlgorithmException;
 import java.text.Normalizer;
 import java.time.LocalDate;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
@@ -17,7 +18,45 @@ public record PortfolioNewsEvent(
     LocalDate occurredOn,
     String identityQuote,
     String factQuote,
-    String correctionQuote) {
+    String correctionQuote,
+    List<String> relatedCompanies) {
+  public PortfolioNewsEvent {
+    relatedCompanies = List.copyOf(relatedCompanies);
+  }
+
+  public PortfolioNewsEvent(
+      String key,
+      String subject,
+      Kind kind,
+      LocalDate occurredOn,
+      String identityQuote,
+      String factQuote,
+      String correctionQuote) {
+    this(key, subject, kind, occurredOn, identityQuote, factQuote, correctionQuote, List.of());
+  }
+
+  public PortfolioNewsEvent withRelatedCompanies(List<String> names) {
+    if (names == null
+        || names.size() > 5
+        || names.stream()
+            .anyMatch(
+                name ->
+                    name == null
+                        || name.strip().length() < 2
+                        || name.length() > 200
+                        || !normalize(factQuote).contains(normalize(name))))
+      throw invalid("INVALID_RELATED_COMPANY");
+    return new PortfolioNewsEvent(
+        key,
+        subject,
+        kind,
+        occurredOn,
+        identityQuote,
+        factQuote,
+        correctionQuote,
+        names.stream().map(String::strip).distinct().toList());
+  }
+
   public enum Kind {
     EARNINGS,
     CONTRACT,

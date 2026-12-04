@@ -72,7 +72,7 @@ public class PortfolioNewsEventRepository {
           CASE WHEN last_collected_at<=:asOf THEN last_collected_at ELSE first_collected_at END AS last_seen
         FROM portfolio_news_sources WHERE first_collected_at<=:asOf
       )
-      SELECT e.event_key,e.subject,e.event_type,e.occurred_on,m.asset_id,
+      SELECT DISTINCT e.event_key,e.subject,e.event_type,e.occurred_on,m.asset_id,
         s.source_key,s.url,s.title,s.published_on,s.body_truncated,
         v.fact_quote,v.correction_quote,v.change_kind,v.previous_source_key,v.observed_at,
         EXISTS (SELECT 1 FROM observed_sources n WHERE n.url=s.url AND n.source_key<>s.source_key
@@ -85,8 +85,15 @@ public class PortfolioNewsEventRepository {
             AND done.extraction_version=:version AND done.status IN ('SUCCESS','EMPTY') AND done.completed_at<=:asOf)
         ) AS pending_update
       FROM portfolio_news_events e
-      JOIN portfolio_event_asset_matches m ON m.event_key=e.event_key
       JOIN portfolio_news_event_evidence v ON v.event_key=e.event_key
+      JOIN LATERAL (
+        SELECT asset_id,match_kind,checked_at FROM portfolio_event_asset_matches
+          WHERE event_key=e.event_key
+        UNION
+        SELECT asset_id,match_kind,checked_at FROM portfolio_news_event_companies
+          WHERE event_key=e.event_key AND source_key=v.source_key AND extraction_version=v.extraction_version
+            AND asset_id IS NOT NULL
+      ) m ON true
       JOIN observed_sources s ON s.source_key=v.source_key
       WHERE ((m.asset_id IN (:ids) AND m.match_kind IN ('NAME','ALIAS'))
         OR (m.match_kind='MACRO' AND e.event_type='MACRO'))
@@ -240,6 +247,18 @@ public class PortfolioNewsEventRepository {
           .param("previous", previous)
           .param("observed", Timestamp.from(collectedAt.get()))
           .update();
+      for (String company : event.relatedCompanies()) {
+        jdbc.sql(
+                """
+            INSERT INTO portfolio_news_event_companies(event_key,source_key,extraction_version,company_name)
+            VALUES (:event,:source,:version,:company) ON CONFLICT DO NOTHING
+            """)
+            .param("event", event.key())
+            .param("source", source.key())
+            .param("version", version)
+            .param("company", company)
+            .update();
+      }
     }
     return true;
   }

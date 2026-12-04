@@ -15,7 +15,16 @@ import org.springframework.transaction.annotation.Transactional;
 public class PortfolioAssetIdentityRepository {
   private final JdbcClient jdbc;
 
-  public record Subject(String eventKey, String subject, String kind) {}
+  public record Subject(
+      String eventKey, String subject, String kind, String sourceKey, String version) {
+    public Subject(String eventKey, String subject, String kind) {
+      this(eventKey, subject, kind, null, null);
+    }
+
+    public boolean relatedCompany() {
+      return sourceKey != null;
+    }
+  }
 
   public List<PortfolioAssetIdentity> assets() {
     return jdbc.sql(
@@ -39,12 +48,45 @@ public class PortfolioAssetIdentityRepository {
   public List<Subject> pending() {
     return jdbc.sql(
             """
-      SELECT e.event_key,e.subject,e.event_type FROM portfolio_news_events e
-      LEFT JOIN portfolio_event_asset_matches m ON m.event_key=e.event_key
-      WHERE EXISTS (SELECT 1 FROM portfolio_news_event_evidence v WHERE v.event_key=e.event_key)
-      ORDER BY m.checked_at NULLS FIRST,e.created_at DESC,e.event_key LIMIT 200
+      SELECT event_key,subject,event_type,source_key,extraction_version FROM (
+        SELECT e.event_key,e.subject,e.event_type,NULL::varchar AS source_key,
+          NULL::varchar AS extraction_version,m.checked_at,e.created_at
+        FROM portfolio_news_events e
+        LEFT JOIN portfolio_event_asset_matches m ON m.event_key=e.event_key
+        WHERE EXISTS (SELECT 1 FROM portfolio_news_event_evidence v WHERE v.event_key=e.event_key)
+        UNION ALL
+        SELECT e.event_key,c.company_name,e.event_type,c.source_key,c.extraction_version,c.checked_at,e.created_at
+        FROM portfolio_news_event_companies c JOIN portfolio_news_events e ON e.event_key=c.event_key
+      ) subjects
+      ORDER BY checked_at NULLS FIRST,created_at DESC,event_key,source_key,subject LIMIT 200
       """)
-        .query((rs, row) -> new Subject(rs.getString(1), rs.getString(2), rs.getString(3)))
+        .query(
+            (rs, row) ->
+                new Subject(
+                    rs.getString(1),
+                    rs.getString(2),
+                    rs.getString(3),
+                    rs.getString(4),
+                    rs.getString(5)))
+        .list();
+  }
+
+  public List<Subject> relatedCompanies(String eventKey) {
+    return jdbc.sql(
+            """
+        SELECT c.event_key,c.company_name,e.event_type,c.source_key,c.extraction_version
+        FROM portfolio_news_event_companies c JOIN portfolio_news_events e ON e.event_key=c.event_key
+        WHERE c.event_key=:key ORDER BY c.source_key,c.company_name
+        """)
+        .param("key", eventKey)
+        .query(
+            (rs, row) ->
+                new Subject(
+                    rs.getString(1),
+                    rs.getString(2),
+                    rs.getString(3),
+                    rs.getString(4),
+                    rs.getString(5)))
         .list();
   }
 
@@ -66,6 +108,22 @@ public class PortfolioAssetIdentityRepository {
   }
 
   public void record(Subject subject, PortfolioAssetIdentity.Match match, Instant now) {
+    if (subject.relatedCompany()) {
+      jdbc.sql(
+              """
+          UPDATE portfolio_news_event_companies SET asset_id=:asset,match_kind=:kind,checked_at=:now
+          WHERE event_key=:key AND source_key=:source AND extraction_version=:version AND company_name=:name
+          """)
+          .param("asset", match.assetId())
+          .param("kind", match.kind())
+          .param("now", Timestamp.from(now))
+          .param("key", subject.eventKey())
+          .param("source", subject.sourceKey())
+          .param("version", subject.version())
+          .param("name", subject.subject())
+          .update();
+      return;
+    }
     jdbc.sql(
             """
       INSERT INTO portfolio_event_asset_matches(event_key,asset_id,match_kind,checked_at)

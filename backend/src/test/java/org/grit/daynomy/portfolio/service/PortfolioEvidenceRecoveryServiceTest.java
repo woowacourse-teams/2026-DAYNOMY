@@ -21,6 +21,28 @@ class PortfolioEvidenceRecoveryServiceTest {
   private final Clock clock = Clock.fixed(Instant.parse("2026-11-26T00:00:00Z"), ZoneOffset.UTC);
 
   @Test
+  void requestRecoveryAlsoLinksRelatedCompaniesWhenActorDoesNotMatchAnAsset() {
+    when(identities.assets()).thenReturn(List.of(asset(1), asset(2)));
+    when(collections.collect(any(), anyLong()))
+        .thenReturn(
+            new PortfolioNewsCollection(
+                PortfolioNewsCollection.Status.SUCCESS, 1, List.of(source("one")), null));
+    var extracted = event("Trade committee");
+    when(events.processSources(anyList(), anyLong())).thenReturn(List.of(extracted));
+    var first =
+        new PortfolioAssetIdentityRepository.Subject(
+            extracted.key(), "Acme1", "REGULATION", "source", "v9");
+    var second =
+        new PortfolioAssetIdentityRepository.Subject(
+            extracted.key(), "Acme2", "REGULATION", "source", "v9");
+    when(identities.relatedCompanies(extracted.key())).thenReturn(List.of(first, second));
+    assertThat(service(true, true).recover(List.of(target(1L, false, false)))).isEqualTo(1L);
+    verify(identities).record(first, new PortfolioAssetIdentity.Match(1L, "NAME"), clock.instant());
+    verify(identities)
+        .record(second, new PortfolioAssetIdentity.Match(2L, "NAME"), clock.instant());
+  }
+
+  @Test
   void disabledOrUnresolvedTargetsNeverSearch() {
     assertThat(service(false, true).recover(List.of(target(1L, false, false)))).isNull();
     assertThat(service(true, false).recover(List.of(target(1L, false, false)))).isNull();
