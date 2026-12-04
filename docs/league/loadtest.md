@@ -102,14 +102,14 @@
 
 ## GitHub Actions
 
-**k6 development smoke test**에서 스크립트가 반영된 브랜치를 선택한다. `DEV_BASE_URL`과 Prometheus 설정은 기존 값을 사용한다.
+리그 API는 **k6 리그 부하 테스트**에서 `dev` 브랜치와 시나리오·프로필을 선택한다. `DEV_BASE_URL`과 Prometheus 설정은 기존 값을 사용한다.
 
-Actions를 **같은 script·params로 직접 두 번 실행**한다. 첫 실행 5분은 워밍업으로 제외하고 두 번째 실행 5분만 본 측정으로 사용한다. 워밍업의 성능 기준 초과가 Actions 실패로 표시돼도 본 측정 결과에는 합산하지 않는다. 사전 검증·실행 오류는 해결한 뒤 다시 시작한다.
+| 대상             | workflow             | scenario                  | 추가 입력                   |
+| ---------------- | -------------------- | ------------------------- | --------------------------- |
+| 순위             | k6 리그 부하 테스트  | `league-rankings`         | 없음                        |
+| 공개 투자자 상세 | k6 리그 부하 테스트  | `league-investor-details` | `target=<공개 ID>`          |
 
-| 대상 | script | params |
-| --- | --- | --- |
-| 순위 | `loadtest/league-rankings-load.js` | `{"RPS":100,"VUS":50}` |
-| 공개 투자자 상세 | `loadtest/league-investor-details-load.js` | `{"PUBLIC_ID":"<공개 ID>","RPS":100,"VUS":50}` |
+RPS와 VUS는 한국어 설명이 표시된 프로필로 정해진다. 목록에 없는 값을 측정할 때는 `custom_rps`에 직접 입력하며, `0`이면 프로필을 사용한다. 조회 시나리오는 같은 조건의 워밍업과 본 측정을 한 Actions 실행 안에서 순서대로 수행하며, 워밍업의 성능 기준 초과만으로 본 측정을 건너뛰지 않는다. 사전 검증·실행 오류는 즉시 중단한다.
 
 팔로잉 요약용 인증 파일은 Actions에서 자동 생성하지 않는다. 파일을 준비한 로컬·러너에서 아래 명령으로 실행한다.
 
@@ -138,15 +138,15 @@ k6 run -e BASE_URL=https://dev.example.invalid \
 
 - 사전 조회 후 고정 100 RPS로 5분간 30,000건을 요청한다. 종료 대기는 최대 10초다.
 - 로그: 예정/실제 요청 수, 실제 RPS, p95·p99, HTTP 오류율, 검사 성공률, 누락 요청 수. 별도 결과 JSON은 생성하지 않는다.
-- Grafana: 실행 시간과 `testid=<Actions run ID>-<attempt>`로 조회한다.
-- 본 측정은 두 번째 Actions 실행 ID의 `testid`로 조회한다. 첫 실행의 데이터는 합산하지 않는다.
+- Grafana: 워밍업은 `testid=<Actions run ID>-<attempt>-warmup`, 본 측정은 `testid=<Actions run ID>-<attempt>-measure`로 조회한다.
+- 본 측정 결과만 기록하고 워밍업 데이터는 합산하지 않는다.
 - 직접 실행은 자동 반복하지 않는다. 같은 명령을 연속 두 번 실행하고 두 번째 결과를 기록한다.
 - 순위는 사전 조회한 주차, 상세는 지정한 공개 ID로 고정한다. 개선 전후는 동일한 데이터·입력으로 비교한다.
 - 추후 증량은 `RPS=300,VUS=150`, `RPS=500,VUS=250`으로 각각 별도 실행한다. 실행 간 서버 회복·쓰기 데이터 복원을 확인한다.
 
 ## 스모크·스크립트 검증
 
-연결 확인용 스모크는 `loadtest/league-rankings-smoke.js`, params `{}`를 사용한다. 기존 5 VU·5분(1분 1 RPS → 3분 5 RPS → 마지막 1분 5→0 RPS)을 유지하며 본 측정과 분리한다.
+공통 프로필에서 지원하지 않는 조합은 k6 실행 전에 중단한다. 리그 본 측정은 숫자 프로필을 사용한다.
 
 실제 서버 호출 없이 스크립트 검증:
 

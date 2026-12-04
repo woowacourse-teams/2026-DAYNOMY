@@ -1,6 +1,6 @@
 # 콘텐츠 통합 검색 API 부하 테스트
 
-대상은 `GET /api/search/contents`이며, [content-search-load.js](../../loadtest/content-search-load.js)를 사용한다.
+대상은 `GET /api/search/contents`이며, [content-search-load.js](../../loadtest/news/content-search-load.js)를 사용한다.
 
 ## 실행 기준
 
@@ -23,13 +23,13 @@
 
 ## GitHub Actions
 
-**k6 development smoke test**에서 스크립트가 반영된 브랜치를 선택한다. `DEV_BASE_URL`과 Prometheus 설정은 기존 값을 사용한다.
+콘텐츠 검색은 **k6 소식 부하 테스트**에서 `dev` 브랜치와 시나리오·프로필을 선택한다. `DEV_BASE_URL`과 Prometheus 설정은 기존 값을 사용한다.
 
-| script | params |
-| --- | --- |
-| `loadtest/content-search-load.js` | `{"QUERY":"금리","RPS":100,"VUS":50}` |
+| 대상             | workflow             | scenario                  | 추가 입력                   |
+| ---------------- | -------------------- | ------------------------- | --------------------------- |
+| 콘텐츠 검색      | k6 소식 부하 테스트  | `news-content-search`     | `target=<결과 있는 검색어>` |
 
-Actions를 **같은 script·params로 직접 두 번 실행**한다. 첫 실행 5분은 워밍업으로 제외하고 두 번째 실행 5분만 본 측정으로 사용한다. 워밍업의 성능 기준 초과가 Actions 실패로 표시돼도 본 측정 결과에는 합산하지 않는다. 사전 검증·실행 오류는 해결한 뒤 다시 시작한다.
+RPS와 VUS는 한국어 설명이 표시된 프로필로 정해진다. 목록에 없는 값을 측정할 때는 `custom_rps`에 직접 입력하며, `0`이면 프로필을 사용한다. 조회 시나리오는 같은 조건의 워밍업과 본 측정을 한 Actions 실행 안에서 순서대로 수행하며, 워밍업의 성능 기준 초과만으로 본 측정을 건너뛰지 않는다. 사전 검증·실행 오류는 즉시 중단한다.
 
 ## 직접 실행
 
@@ -37,7 +37,7 @@ Actions를 **같은 script·params로 직접 두 번 실행**한다. 첫 실행 
 
 ```bash
 k6 run -e BASE_URL=https://dev.example.invalid -e QUERY=금리 \
-  -e RPS=100 -e VUS=50 loadtest/content-search-load.js
+  -e RPS=100 -e VUS=50 loadtest/news/content-search-load.js
 ```
 
 직접 실행은 자동 반복하지 않는다. 같은 명령을 연속 두 번 실행하고 두 번째 결과를 기록한다.
@@ -45,8 +45,9 @@ k6 run -e BASE_URL=https://dev.example.invalid -e QUERY=금리 \
 ## 결과 확인
 
 - 사전 조회 후 고정 100 RPS로 5분간 30,000건을 요청한다. 종료 대기는 최대 10초다.
-- 로그에서 예정/실제 요청 수, 실제 RPS, p95·p99, HTTP 오류율, 검사 성공률과 누락 요청 수를 확인한다. 별도 결과 JSON은 생성하지 않는다.
-- Grafana는 실행 시간과 `testid=<Actions run ID>-<attempt>`로 조회한다. 본 측정은 두 번째 실행 ID를 사용하며 첫 실행 데이터는 합산하지 않는다.
+- 로그에서 예정/실제 요청 수, 실제 RPS, p95·p99, HTTP 오류율, 검사 성공률과 누락 요청 수를 확인한다. 요약은 `result-content-search-<RPS>rps-<RUN>.json`에 저장한다.
+- Grafana: 워밍업은 `testid=<Actions run ID>-<attempt>-warmup`, 본 측정은 `testid=<Actions run ID>-<attempt>-measure`로 조회한다.
+- 본 측정 결과만 기록하고 워밍업 데이터는 합산하지 않는다.
 - 배포 SHA, 검색어·검색 결과 건수·데이터 규모, 목표/실제 RPS·요청 수, VU, p95·p99, 오류·누락과 서버 CPU·메모리·DB 연결풀 상태를 기록한다.
 - 증량은 `RPS=300,VUS=150`, `RPS=500,VUS=250`으로 각각 별도 실행한다. 실행 간 서버 회복·데이터 상태를 확인한다.
 

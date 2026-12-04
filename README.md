@@ -205,8 +205,9 @@ DAYNOMY는 4명의 개발자가 기획부터 프론트엔드, 백엔드, 테스�
 | Container  | Docker               |
 | Web Server | Nginx                |
 | Metrics    | Prometheus, Grafana  |
-| Logging    | Grafana Alloy        |
+| Logging    | Grafana Alloy, Loki  |
 | Tracing    | OpenTelemetry, Tempo |
+| Alerting   | Alertmanager, Slack  |
 | Load Test  | k6                   |
 
 ## 시스템 아키텍처
@@ -276,7 +277,7 @@ npm run build
 - [프론트엔드 변경 이력](./frontend/CHANGELOG.md)
 - [백엔드 ADR](./backend/docs/adr)
 - [프론트엔드 ADR](./frontend/docs/adr)
-- [모니터링 운영 문서](./monitoring/docs)
+- [모니터링 운영 문서](./monitoring/README.md)
 - [투자리그 문서](./docs/league/README.md)
 - [검색 문서](./docs/search/README.md)
 - [부하 테스트 문서](./docs/loadtest)

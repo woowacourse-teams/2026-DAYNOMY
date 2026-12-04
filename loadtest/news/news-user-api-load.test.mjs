@@ -6,6 +6,7 @@ import vm from 'node:vm';
 const scripts = [
   'asset-contents-load.js',
   'content-rankings-load.js',
+  'news-feed-popular-load.js',
   'news-list-load.js',
   'news-detail-load.js',
   'people-load.js',
@@ -60,6 +61,21 @@ function responseBody(file, url, state) {
       hasNext: page < Math.ceil(state.count / 100),
     };
   }
+  if (file === 'news-feed-popular-load.js') {
+    return {
+      items: Array.from({ length: Math.min(4, state.count) }, (_, index) => ({
+        kind: 'NEWS',
+        id: index + 1,
+        source: 'DAYNOMY',
+        title: `news-${index + 1}`,
+        date: '2026-10-29T00:00:00Z',
+      })),
+      page: 1,
+      size: 4,
+      totalPages: Math.ceil(state.count / 4),
+      totalElements: state.count,
+    };
+  }
   if (file === 'news-detail-load.js') {
     if (state.count === 0) return {};
     return {
@@ -91,6 +107,7 @@ function loadScript(file, env = {}) {
   const calls = [];
   const checks = [];
   const trends = [];
+  const gauges = [];
   const execution = { scenario: { iterationInTest: 0 } };
   const state = {
     status: 200,
@@ -126,6 +143,11 @@ function loadScript(file, env = {}) {
         trends.push(value);
       }
     },
+    Gauge: class {
+      add(value) {
+        gauges.push(value);
+      }
+    },
     check: (response, predicates) =>
       checks.push(
         Object.values(predicates).every((predicate) => predicate(response)),
@@ -149,7 +171,15 @@ function loadScript(file, env = {}) {
     `${source}\nglobalThis.program = { options, setup, run, handleSummary };`,
     context,
   );
-  return { ...context.program, calls, checks, trends, execution, state };
+  return {
+    ...context.program,
+    calls,
+    checks,
+    trends,
+    gauges,
+    execution,
+    state,
+  };
 }
 
 for (const file of scripts) {
@@ -187,13 +217,30 @@ for (const file of scripts) {
   test(`${file}: preflight and one measured request validate the response`, () => {
     const script = loadScript(file);
     const data = script.setup();
-    assert.ok(
-      script.calls.every(({ options }) => options.tags.phase === 'preflight'),
-    );
+    if (file === 'news-feed-popular-load.js') {
+      assert.deepEqual(
+        script.calls.map(({ options }) => options.tags.phase),
+        ['first_probe', 'repeat_probe'],
+      );
+    } else {
+      assert.ok(
+        script.calls.every(({ options }) => options.tags.phase === 'preflight'),
+      );
+    }
     script.run(data);
     assert.equal(script.calls.at(-1).options.tags.phase, 'target');
     assert.equal(script.checks.at(-1), true);
-    assert.deepEqual(script.trends, [12]);
+    assert.deepEqual(
+      script.trends,
+      file === 'news-feed-popular-load.js' ? [12, 12, 12] : [12],
+    );
+    if (file === 'news-feed-popular-load.js') {
+      assert.deepEqual(
+        script.calls.slice(0, 2).map(({ options }) => options.tags.phase),
+        ['first_probe', 'repeat_probe'],
+      );
+      assert.deepEqual(script.gauges, [20]);
+    }
   });
 
   test(`${file}: invalid common inputs stop before HTTP`, () => {
@@ -205,6 +252,9 @@ for (const file of scripts) {
       { VUS: '100', MAX_VUS: '99' },
       { DURATION: '9s' },
       { RUN: '../private' },
+      ...(file === 'news-feed-popular-load.js'
+        ? [{ MIN_TOTAL_ELEMENTS: '0' }]
+        : []),
     ]) {
       assert.throws(() => loadScript(file, env));
     }
@@ -265,4 +315,43 @@ test('endpoint-specific identifiers and minimums are required', () => {
   );
   assert.throws(() => loadScript('people-load.js', { MIN_PEOPLE: '0' }));
   assert.throws(() => loadScript('news-list-load.js', { CASE: 'ALL' }));
+});
+
+test('popular news feed uses the fixed home trending request', () => {
+  const script = loadScript('news-feed-popular-load.js');
+  script.setup();
+  for (const call of script.calls) {
+    const url = new URL(call.url);
+    assert.equal(url.pathname, '/api/news/feed');
+    assert.equal(url.searchParams.get('source'), 'DAYNOMY');
+    assert.equal(url.searchParams.get('page'), '1');
+    assert.equal(url.searchParams.get('size'), '4');
+    assert.equal(url.searchParams.get('sort'), 'POPULAR');
+  }
+});
+
+test('popular news feed summary separates first and repeat probes', () => {
+  const script = loadScript('news-feed-popular-load.js');
+  const report = script.handleSummary({
+    metrics: {
+      'http_reqs{phase:target}': { values: { count: 30000 } },
+      news_feed_popular_load_target_duration_ms: {
+        values: { avg: 30, 'p(95)': 80, 'p(99)': 120, max: 180 },
+      },
+      news_feed_popular_first_probe_duration_ms: { values: { avg: 150 } },
+      news_feed_popular_repeat_probe_duration_ms: { values: { avg: 20 } },
+      news_feed_popular_dataset_total_elements: { values: { value: 200 } },
+      'http_req_failed{phase:target}': { values: { rate: 0 } },
+      checks: { values: { rate: 1 } },
+      dropped_iterations: { values: { count: 0 } },
+    },
+  });
+  assert.match(report.stdout, /first=150ms, repeat=20ms, dataset=200/);
+  const filename = 'result-news-feed-popular-100rps-baseline-01.json';
+  const result = JSON.parse(report[filename]);
+  assert.equal(result.datasetTotalElements, 200);
+  assert.equal(result.probeLatency.first.avg, 150);
+  assert.equal(result.probeLatency.repeat.avg, 20);
+  assert.equal(Object.hasOwn(result, 'cacheStart'), false);
+  assert.equal(Object.hasOwn(result, 'cacheInterpretation'), false);
 });
