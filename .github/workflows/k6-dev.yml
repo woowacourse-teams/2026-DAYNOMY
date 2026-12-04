@@ -1,18 +1,58 @@
-name: k6 development smoke test
+name: k6 development load test core
 
 on:
-  workflow_dispatch:
+  workflow_call:
     inputs:
-      script:
-        description: "k6 script path (portfolio: loadtest/portfolio/api/*.js)"
+      scenario:
         required: true
         type: string
-        default: loadtest/load-test.js
-      params:
-        description: 'Portfolio example: {"RPS":100,"DURATION":"5m","WARMUP_DURATION":"1m"}'
+      profile:
         required: true
         type: string
-        default: '{"CASE":"B1","API_MODE":"real","USERS":1,"RUN":"1"}'
+      custom_rps:
+        required: false
+        type: number
+        default: 0
+      target:
+        required: false
+        type: string
+        default: ''
+      variant:
+        required: false
+        type: string
+        default: FIRST
+      period_days:
+        required: false
+        type: number
+        default: 7
+      fixture_file:
+        required: false
+        type: string
+        default: ''
+      reference_date:
+        required: false
+        type: string
+        default: ''
+      trade_months_ago:
+        required: false
+        type: string
+        default: '1'
+      performance_months:
+        required: false
+        type: string
+        default: '1'
+      api_mode:
+        required: false
+        type: string
+        default: fake
+      confirm_write:
+        required: false
+        type: boolean
+        default: false
+      run_label:
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -33,17 +73,33 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v6
 
-      - name: Check k6 installation
-        run: k6 version
+      - name: Check runtime installation
+        run: node --version && k6 version
 
-      - name: Run k6 test
+      - name: Resolve selected load test
+        env:
+          LOAD_SCENARIO: ${{ inputs.scenario }}
+          LOAD_PROFILE: ${{ inputs.profile }}
+          LOAD_CUSTOM_RPS: ${{ inputs.custom_rps }}
+          LOAD_TARGET: ${{ inputs.target }}
+          LOAD_VARIANT: ${{ inputs.variant }}
+          LOAD_PERIOD_DAYS: ${{ inputs.period_days }}
+          LOAD_FIXTURE_FILE: ${{ inputs.fixture_file }}
+          LOAD_REFERENCE_DATE: ${{ inputs.reference_date }}
+          LOAD_TRADE_MONTHS_AGO: ${{ inputs.trade_months_ago }}
+          LOAD_PERFORMANCE_MONTHS: ${{ inputs.performance_months }}
+          LOAD_API_MODE: ${{ inputs.api_mode }}
+          LOAD_CONFIRM_WRITE: ${{ inputs.confirm_write }}
+          LOAD_RUN_LABEL: ${{ inputs.run_label }}
+        run: node loadtest/resolve-loadtest.mjs
+
+      - name: Run selected k6 scenario
+        if: env.LOAD_ADAPTER == 'k6'
         env:
           BASE_URL: ${{ vars.DEV_BASE_URL }}
           K6_PROMETHEUS_RW_SERVER_URL: ${{ vars.K6_PROMETHEUS_RW_SERVER_URL }}
           K6_PROMETHEUS_RW_TREND_STATS: p(90),p(95),p(99),avg,min,max
           K6_PROMETHEUS_RW_LABELS: environment=dev,service=k6
-          K6_SCRIPT: ${{ inputs.script }}
-          K6_PARAMS_JSON: ${{ inputs.params }}
           K6_ACCOUNTS_JSON_GZ_BASE64: ${{ secrets.K6_ACCOUNTS_JSON_GZ_BASE64 }}
           K6_ACCOUNTS_JSON_GZ_BASE64_MANIFEST: ${{ secrets.K6_ACCOUNTS_JSON_GZ_BASE64_MANIFEST }}
           K6_ACCOUNTS_JSON_GZ_BASE64_PART_02: ${{ secrets.K6_ACCOUNTS_JSON_GZ_BASE64_PART_02 }}
@@ -68,7 +124,7 @@ jobs:
           umask 077
           portfolio=false
           portfolio1000=false
-          if [[ "$K6_SCRIPT" == backend/loadtest/transactions-v1.js || "$K6_SCRIPT" == backend/loadtest/transactions-v2.js ]]; then
+          if [[ "${LOAD_FIXTURE_KIND:-}" == portfolio53 || "$K6_SCRIPT" == backend/loadtest/transactions-v1.js || "$K6_SCRIPT" == backend/loadtest/transactions-v2.js ]]; then
             portfolio=true
             workdir="$GITHUB_WORKSPACE/backend/loadtest"
             script_name="${K6_SCRIPT#backend/loadtest/}"
@@ -80,7 +136,7 @@ jobs:
             fi
             trap 'rm -f "$accounts_file"' EXIT
             printf '%s' "$PORTFOLIO_ACCOUNTS_JSON_GZ_BASE64" | base64 --decode | gzip --decompress > "$accounts_file"
-          elif [[ "$K6_SCRIPT" =~ ^loadtest/portfolio/api/(get-portfolio|calculate|transactions-v2|performance)\.js$ ]]; then
+          elif [[ "${LOAD_FIXTURE_KIND:-}" == portfolio1000 || "$K6_SCRIPT" =~ ^loadtest/portfolio/api/(get-portfolio|calculate|transactions-v2|performance)\.js$ ]]; then
             portfolio1000=true
             workdir="$GITHUB_WORKSPACE/loadtest"
             script_name="${K6_SCRIPT#loadtest/}"
@@ -99,7 +155,7 @@ jobs:
             fi
             workdir="$GITHUB_WORKSPACE/loadtest"
             script_name="${K6_SCRIPT#loadtest/}"
-            if [[ "$script_name" == portfolio-analysis-*.js ]]; then
+            if [[ "${LOAD_FIXTURE_KIND:-}" == analysis || "$script_name" == portfolio-analysis-*.js ]]; then
               if [[ -z "$K6_ACCOUNTS_JSON_GZ_BASE64" ]]; then
                 echo "Set K6_ACCOUNTS_JSON_GZ_BASE64 in the development environment secrets."
                 exit 1
@@ -148,8 +204,6 @@ jobs:
               if set(params) - allowed:
                   raise SystemExit("Unsupported parameter for the 1,003-account portfolio test.")
 
-          args = ["k6", "run", "-o", "experimental-prometheus-rw", "--tag",
-                  f"testid={os.environ['LOADTEST_ID']}"]
           if os.environ["PORTFOLIO_TEST"] == "true":
               allowed = {"REFERENCE_DATE", "TRADE_MONTHS_AGO", "MODE", "RPS", "DURATION", "WARMUP_DURATION",
                          "VUS", "REQUEST_TIMEOUT_SECONDS", "TARGET_P95_MS", "RUN"}
@@ -160,27 +214,49 @@ jobs:
               params["ACCOUNTS_FILE"] = "./accounts.json"
           params["BASE_URL"] = os.environ["BASE_URL"]
 
-          for key, value in params.items():
-              if not re.fullmatch(r"[A-Z][A-Z0-9_]*", key):
-                  raise SystemExit(f"Invalid k6 parameter name: {key}")
-              if isinstance(value, bool):
-                  value = str(value).lower()
-              elif isinstance(value, (str, int, float)) and (not isinstance(value, float) or math.isfinite(value)):
-                  value = str(value)
-              else:
-                  raise SystemExit(f"Parameter {key} must have a string, number, or boolean value.")
-              args.extend(["-e", f"{key}={value}"])
+          warmup_enabled = os.environ.get("LOAD_WARMUP") == "true"
 
-          if os.environ.get("PORTFOLIO_1000_TEST") == "true":
-              accounts = os.environ["K6_GENERATED_ACCOUNTS_FILE"]
-              if not os.path.isabs(accounts) or not os.path.isfile(accounts):
-                  raise SystemExit("The generated 1,003-account file must be an absolute regular-file path.")
-              if stat.S_IMODE(os.stat(accounts).st_mode) & 0o077:
-                  raise SystemExit("The generated account file must have mode 0600.")
-              args.extend(["-e", f"ACCOUNTS_FILE={accounts}"])
+          def command(values, phase):
+              test_id = os.environ["LOADTEST_ID"]
+              if warmup_enabled:
+                  test_id = f"{test_id}-{phase}"
+              args = ["k6", "run", "-o", "experimental-prometheus-rw", "--tag",
+                      f"testid={test_id}", "--tag", f"load_phase={phase}"]
+              for key, value in values.items():
+                  if not re.fullmatch(r"[A-Z][A-Z0-9_]*", key):
+                      raise SystemExit(f"Invalid k6 parameter name: {key}")
+                  if isinstance(value, bool):
+                      value = str(value).lower()
+                  elif isinstance(value, (str, int, float)) and (not isinstance(value, float) or math.isfinite(value)):
+                      value = str(value)
+                  else:
+                      raise SystemExit(f"Parameter {key} must have a string, number, or boolean value.")
+                  args.extend(["-e", f"{key}={value}"])
 
-          args.append(os.environ["K6_SCRIPT_NAME"])
-          result = subprocess.run(args)
+              if os.environ.get("PORTFOLIO_1000_TEST") == "true":
+                  accounts = os.environ["K6_GENERATED_ACCOUNTS_FILE"]
+                  if not os.path.isabs(accounts) or not os.path.isfile(accounts):
+                      raise SystemExit("The generated 1,003-account file must be an absolute regular-file path.")
+                  if stat.S_IMODE(os.stat(accounts).st_mode) & 0o077:
+                      raise SystemExit("The generated account file must have mode 0600.")
+                  args.extend(["-e", f"ACCOUNTS_FILE={accounts}"])
+
+              args.append(os.environ["K6_SCRIPT_NAME"])
+              return args
+
+          if warmup_enabled:
+              warmup_params = dict(params)
+              if "RUN" in warmup_params:
+                  warmup_params["RUN"] = f"{warmup_params['RUN']}-warmup"
+              warmup = subprocess.run(command(warmup_params, "warmup"))
+              if warmup.returncode not in (0, 99):
+                  sys.exit(warmup.returncode)
+              if warmup.returncode == 99:
+                  print("::warning::Warmup exceeded thresholds; continuing to measurement.")
+              if "RUN" in params:
+                  params["RUN"] = f"{params['RUN']}-measure"
+
+          result = subprocess.run(command(params, "measure"))
           if os.environ.get("PORTFOLIO_1000_TEST") == "true" and result.returncode == 99:
               print("::warning::Measurement completed with thresholds exceeded. See the result JSON for latency, failures, dropped requests and integrity.")
               summary = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -192,7 +268,7 @@ jobs:
           PY
 
       - name: Summarize transaction results
-        if: always() && (inputs.script == 'backend/loadtest/transactions-v1.js' || inputs.script == 'backend/loadtest/transactions-v2.js')
+        if: always() && (inputs.scenario == 'portfolio-transactions-v1' || inputs.scenario == 'portfolio-transactions-v2')
         run: |
           python3 - <<'PY'
           import glob
@@ -205,6 +281,19 @@ jobs:
                   output.write(f"| {report['version']} | {report.get('workload', 'sequential_accounts')} | {report['tradeDate']} | {report['rps']} | "
                                f"{report['successful']} / {report['expected']} | {report['latency'].get('p(95)', 'n/a')} | {report['outcome']} | {report.get('integrity', {}).get('status', 'n/a')} |\n")
           PY
+
+      - name: Run selected news load test
+        if: env.LOAD_ADAPTER == 'news'
+        env:
+          BASE_URL: ${{ vars.DEV_BASE_URL }}
+          K6_PROMETHEUS_RW_SERVER_URL: ${{ vars.K6_PROMETHEUS_RW_SERVER_URL }}
+          K6_PROMETHEUS_RW_TREND_STATS: p(90),p(95),p(99),avg,min,max
+          K6_PROMETHEUS_RW_LABELS: environment=dev,service=k6
+        run: node loadtest/news/run-news-load.mjs
+
+      - name: Summarize news load results
+        if: always() && startsWith(inputs.scenario, 'news-')
+        run: node loadtest/news/summarize-news-results.mjs loadtest
 
       - name: Upload load test results
         if: always()
