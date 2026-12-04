@@ -398,14 +398,15 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
         retry.put("input", input);
         try {
           response = call(retry, "correction");
+          var correctedOutput =
+              preserveVerifiedFacts(initialResponse, response, evidence, invalidFacts);
           var corrected =
-              parseAnalysis(
-                  preserveVerifiedFacts(initialResponse, response, evidence, invalidFacts),
-                  retryTargets,
-                  true,
-                  List.of(),
-                  "correction",
-                  true);
+              parseAnalysis(correctedOutput, retryTargets, true, List.of(), "correction", true);
+          var correctedFacts =
+              parseAnalysis(correctedOutput, retryTargets, true, List.of(), "correction", false);
+          corrected =
+              retainVerifiedDescriptions(
+                  corrected, evidenceVerifier.verifyPrepared(correctedFacts, evidence.documents()));
           Map<String, PortfolioAnalysisResult.AssetImpactResult> replacements =
               corrected.impacts().stream()
                   .collect(
@@ -421,13 +422,16 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
                   .toList();
           result = verifiedSummary(retained);
         } catch (RestClientException | BusinessException failedCorrection) {
+          result = retainVerifiedDescriptions(result, grounded);
           if (!recoverSources
               && result.impacts().stream().noneMatch(impact -> impact.direction() != null))
             throw failedCorrection;
         }
       }
-      if (!retryTargets.isEmpty())
+      if (!retryTargets.isEmpty()) {
+        result = retainVerifiedDescriptions(result, grounded);
         result = evidenceVerifier.verifyPrepared(result, evidence.documents());
+      }
       if (recoverSources) {
         var remaining =
             result.impacts().stream()
@@ -576,6 +580,34 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
       }
     }
     throw analysisFailed();
+  }
+
+  /** 문체 검사만 실패한 설명은 교정 후에도 근거 검증을 통과한 경우에만 보존한다. */
+  private PortfolioAnalysisResult retainVerifiedDescriptions(
+      PortfolioAnalysisResult result, PortfolioAnalysisResult verifiedDraft) {
+    var supported =
+        verifiedDraft.impacts().stream()
+            .filter(impact -> impact.direction() != null)
+            .collect(
+                Collectors.toMap(
+                    PortfolioAnalysisResult.AssetImpactResult::assetName, impact -> impact));
+    var retained = new ArrayList<PortfolioAnalysisResult.AssetImpactResult>();
+    int restored = 0;
+    for (var impact : result.impacts()) {
+      var draft = supported.get(impact.assetName());
+      if (impact.direction() == null && draft != null) {
+        retained.add(PortfolioAnalysisProse.formatVerified(draft));
+        restored++;
+      } else {
+        retained.add(impact);
+      }
+    }
+    if (restored == 0) return result;
+    log.atInfo()
+        .addKeyValue("event", "portfolio.analysis.prose.verified_draft_retained")
+        .addKeyValue("restoredCount", restored)
+        .log("문체 교정 후 검증된 판단과 한국어 설명 보존");
+    return verifiedSummary(retained);
   }
 
   private List<Map<String, Object>> createCorrectionInput(

@@ -262,6 +262,136 @@ class OpenAiPortfolioGroundedAnalysisTest {
     verifyNoInteractions(documents);
   }
 
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"issueSummary", "reason", "outlook"})
+  void preservesEvidenceVerifiedDescriptionAfterRepeatedStyleFailure(String field)
+      throws Exception {
+    var impact = storedImpact("Acme", 1);
+    String description = "매출 증가에 따른 사업 영향 확인 필요함.";
+    impact.put(field, description);
+    server.enqueue(storedResponse(impact));
+    server.enqueue(storedResponse(impact));
+
+    var result = client.analyze(List.of(target("Acme", true))).impacts().getFirst();
+
+    assertThat(result.direction())
+        .isEqualTo(org.grit.daynomy.market.domain.asset.ImpactDirection.POSITIVE);
+    assertThat(result.sources().getFirst().factQuote()).isEqualTo("Acme revenue increased.");
+    assertThat(List.of(result.issueSummary(), result.reason(), result.outlook()))
+        .doesNotContain(description)
+        .allSatisfy(text -> assertThat(PortfolioAnalysisProse.normalize(text)).isEqualTo(text));
+    assertThat(server.getRequestCount()).isEqualTo(2);
+    verifyNoInteractions(documents);
+  }
+
+  @Test
+  void preservesVerifiedDraftWhenStyleCorrectionServerFails() throws Exception {
+    var impact = storedImpact("Acme", 1);
+    impact.put("reason", "매출 증가에 따른 사업 영향 확인 필요함.");
+    server.enqueue(storedResponse(impact));
+    server.enqueue(new MockResponse().setResponseCode(503));
+
+    var result = client.analyze(List.of(target("Acme", true))).impacts().getFirst();
+
+    assertThat(result.direction()).isNotNull();
+    assertThat(result.reason()).isEqualTo("확인된 사건은 이 종목의 사업에 긍정적인 영향을 줄 수 있어요.");
+    assertThat(result.issueSummary()).isEqualTo(impact.get("issueSummary"));
+    assertThat(result.sources()).hasSize(1);
+    assertThat(server.getRequestCount()).isEqualTo(2);
+    verifyNoInteractions(documents);
+  }
+
+  @Test
+  void recoversInitiallyUnselectedEvidenceEvenWhenCorrectionHasStyleIssue() throws Exception {
+    var corrected = storedImpact("Acme", 1);
+    corrected.put("reason", "매출 증가에 따른 사업 영향 확인 필요함.");
+    server.enqueue(storedResponse(storedImpact("Acme", null)));
+    server.enqueue(storedResponse(corrected));
+
+    var result = client.analyze(List.of(target("Acme", true))).impacts().getFirst();
+
+    assertThat(result.direction()).isNotNull();
+    assertThat(result.sources()).hasSize(1);
+    assertThat(server.getRequestCount()).isEqualTo(2);
+    verifyNoInteractions(documents);
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(
+      strings = {"reference", "date", "period", "missing"})
+  void styleFallbackDoesNotBypassEvidenceOrRequiredFields(String failure) throws Exception {
+    var impact = storedImpact("Acme", failure.equals("reference") ? 999 : 1);
+    impact.put("reason", "매출 증가에 따른 사업 영향 확인 필요함.");
+    switch (failure) {
+      case "date" -> impact.put("issueSummary", "2099-01-01에 매출이 증가했어요.");
+      case "period" -> impact.put("reason", "상반기 매출이 증가함.");
+      case "missing" -> impact.put("reason", "");
+      default -> {}
+    }
+    server.enqueue(storedResponse(impact));
+    server.enqueue(storedResponse(impact));
+
+    assertThatThrownBy(() -> client.analyze(List.of(target("Acme", true))))
+        .isInstanceOf(BusinessException.class);
+    assertThat(server.getRequestCount()).isLessThanOrEqualTo(2);
+    verifyNoInteractions(documents);
+  }
+
+  @Test
+  void retainsBothValidAndStyleOnlyAssetsWithoutChangingSuccessfulAnswer() throws Exception {
+    var broken = storedImpact("Beta", 2);
+    broken.put("reason", "매출 증가에 따른 사업 영향 확인 필요함.");
+    server.enqueue(storedResponse(storedImpact("Acme", 1), broken));
+    server.enqueue(storedResponse(broken));
+
+    var result = client.analyze(List.of(target("Acme", true), target("Beta", true)));
+
+    assertThat(result.impacts()).hasSize(2).allSatisfy(i -> assertThat(i.direction()).isNotNull());
+    assertThat(
+            result.impacts().stream()
+                .filter(i -> i.assetName().equals("Acme"))
+                .findFirst()
+                .orElseThrow()
+                .reason())
+        .isEqualTo("매출이 늘어 사업에 유리해요.");
+    assertThat(server.getRequestCount()).isEqualTo(2);
+    verifyNoInteractions(documents);
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.CsvSource({"POSITIVE,긍정적인", "NEGATIVE,부정적인", "NEUTRAL,어느 한쪽"})
+  void repeatedBrokenProseBecomesKoreanWithoutChangingJudgmentOrSources(
+      String direction, String expected) throws Exception {
+    var impact = storedImpact("Acme", 1);
+    impact.put("direction", direction);
+    impact.put("issueSummary", "사업 영향 확인 필요함.");
+    impact.put("reason", "Business impact remains under review in this report.");
+    impact.put("outlook", "Follow the next business announcement.");
+    server.enqueue(storedResponse(impact));
+    server.enqueue(storedResponse(impact));
+
+    var input = target("Acme", true, direction.equals("NEGATIVE"));
+    var result = client.analyze(List.of(input)).impacts().getFirst();
+
+    assertThat(result.direction().name()).isEqualTo(direction);
+    assertThat(result.impactLevel().name()).isEqualTo("MEDIUM");
+    assertThat(result.reason()).contains(expected).doesNotContain("Business", "report");
+    assertThat(result.issueSummary()).doesNotContain("필요함");
+    assertThat(result.outlook()).isEqualTo("관련 사건의 후속 발표와 실제 사업 영향을 확인해 주세요.");
+    assertThat(
+            List.of(
+                result.issueSummary(),
+                result.reason(),
+                result.outlook(),
+                result.expectedReaction()))
+        .allSatisfy(text -> assertThat(PortfolioAnalysisProse.normalize(text)).isEqualTo(text));
+    assertThat(result.sources().getFirst().factQuote())
+        .isEqualTo(input.context().direct().events().getFirst().sources().getFirst().factQuote());
+    assertThat(result.expectedReaction()).contains("10% 하락");
+    assertThat(server.getRequestCount()).isEqualTo(2);
+    verifyNoInteractions(documents);
+  }
+
   private Map<String, Object> storedImpact(String name, Integer reference) {
     var impact = new LinkedHashMap<String, Object>();
     impact.put("assetName", name);

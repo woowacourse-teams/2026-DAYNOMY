@@ -519,7 +519,7 @@ class OpenAiPortfolioAnalysisClientTest {
   }
 
   @Test
-  @DisplayName("교정 후에도 문체가 잘못된 종목만 제외하고 정상 종목은 유지한다")
+  @DisplayName("교정 후 문체만 잘못된 종목도 검증된 근거와 함께 보존한다")
   void retainsValidAssetAfterFailedCorrection() throws Exception {
     String broken =
         withEvidence(validOutput())
@@ -530,13 +530,13 @@ class OpenAiPortfolioAnalysisClientTest {
     assertThat(result.impacts())
         .filteredOn(i -> i.assetName().equals("삼성전자"))
         .singleElement()
-        .satisfies(i -> assertThat(i.direction()).isNull());
+        .satisfies(i -> assertThat(i.direction()).isEqualTo(ImpactDirection.NEUTRAL));
     assertThat(result.impacts())
         .filteredOn(i -> i.assetName().equals("SK하이닉스"))
         .singleElement()
         .satisfies(i -> assertThat(i.direction()).isEqualTo(ImpactDirection.NEUTRAL));
     assertThat(result.overallImpact()).doesNotContain("삼성전자", "English");
-    assertThat(riskSearch.nonRiskRequestCount(server)).isEqualTo(4);
+    assertThat(riskSearch.nonRiskRequestCount(server)).isEqualTo(3);
   }
 
   @Test
@@ -874,10 +874,16 @@ class OpenAiPortfolioAnalysisClientTest {
   }
 
   @Test
-  void rejectsProseWhoseEndingCannotBeSafelyRepaired() throws Exception {
+  void preservesVerifiedProseWhoseEndingCannotBeSafelyRepaired() throws Exception {
     enqueueOutput(validOutput().replace("중립적인 반응이 예상돼요.", "방향 불분명함. 추가 확인이 필요해요."));
     enqueueCorrection(validOutput().replace("중립적인 반응이 예상돼요.", "방향 불분명함. 추가 확인이 필요해요."));
-    assertAnalysisFailed(() -> client.analyze(targets()));
+    assertThat(client.analyze(targets()).impacts())
+        .allSatisfy(
+            impact -> {
+              assertThat(impact.direction()).isNotNull();
+              assertThat(impact.sources()).isNotEmpty();
+              assertThat(impact.expectedReaction()).isEqualTo("뉴스의 사업 영향과 실제 주가 움직임은 구분해서 봐야 해요.");
+            });
   }
 
   @Test
@@ -1297,12 +1303,12 @@ class OpenAiPortfolioAnalysisClientTest {
     assertThat(result.impacts())
         .filteredOn(impact -> impact.assetName().equals("삼성전자"))
         .singleElement()
-        .satisfies(impact -> assertThat(impact.direction()).isNull());
+        .satisfies(impact -> assertThat(impact.direction()).isEqualTo(ImpactDirection.NEUTRAL));
     assertThat(result.impacts())
         .filteredOn(impact -> impact.assetName().equals("SK하이닉스"))
         .singleElement()
         .satisfies(impact -> assertThat(impact.direction()).isNotNull());
-    assertThat(riskSearch.nonRiskRequestCount(server)).isEqualTo(4);
+    assertThat(riskSearch.nonRiskRequestCount(server)).isEqualTo(3);
   }
 
   @Test
@@ -1323,15 +1329,24 @@ class OpenAiPortfolioAnalysisClientTest {
   }
 
   @Test
-  void doesNotPublishAllInvalidCorrection() throws Exception {
+  void retainsEvidenceVerifiedDescriptionsAndLogsStyleFailures() throws Exception {
     String broken =
         withEvidence(validOutput()).replace("추가 흐름을 확인해야 해요.", "English original.. 해요.");
     enqueueOutput(broken);
     enqueueCorrection(broken);
-    assertAnalysisFailed(() -> client.analyze(targets()));
-    assertThat(keyValues(appender.list.getLast()))
-        .containsEntry("validationReason", "INVALID_ANALYSIS");
-    assertThat(riskSearch.nonRiskRequestCount(server)).isEqualTo(4);
+    assertThat(client.analyze(targets()).impacts())
+        .allSatisfy(
+            impact -> {
+              assertThat(impact.direction()).isNotNull();
+              assertThat(impact.sources()).isNotEmpty();
+            });
+    assertThat(appender.list)
+        .anySatisfy(
+            event ->
+                assertThat(keyValues(event))
+                    .containsEntry("event", "portfolio.analysis.prose.verified_draft_retained")
+                    .containsEntry("restoredCount", 2));
+    assertThat(riskSearch.nonRiskRequestCount(server)).isEqualTo(3);
     var validations =
         appender.list.stream()
             .filter(
@@ -1363,8 +1378,7 @@ class OpenAiPortfolioAnalysisClientTest {
                 .filter(
                     e -> "portfolio.analysis.ai.call.completed".equals(keyValues(e).get("event")))
                 .map(e -> keyValues(e).get("phase")))
-        .containsExactly(
-            "source_search", "risk_source_search", "initial", "correction", "source_search");
+        .containsExactly("source_search", "risk_source_search", "initial", "correction");
   }
 
   @Test
@@ -1940,8 +1954,8 @@ class OpenAiPortfolioAnalysisClientTest {
     assertThat(result.impacts())
         .filteredOn(impact -> impact.assetName().equals("삼성전자"))
         .singleElement()
-        .satisfies(impact -> assertThat(impact.direction()).isNull());
-    assertThat(riskSearch.nonRiskRequestCount(server)).isEqualTo(4);
+        .satisfies(impact -> assertThat(impact.direction()).isEqualTo(ImpactDirection.NEUTRAL));
+    assertThat(riskSearch.nonRiskRequestCount(server)).isEqualTo(3);
   }
 
   @Test
