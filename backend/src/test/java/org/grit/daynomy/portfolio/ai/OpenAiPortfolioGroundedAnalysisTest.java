@@ -159,6 +159,144 @@ class OpenAiPortfolioGroundedAnalysisTest {
     assertThat(server.getRequestCount()).isEqualTo(1);
   }
 
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"Acme", "가나다전자", "Beta Industries"})
+  void recoversUnselectedStoredEvidenceOnceAndKeepsEventContext(String name) throws Exception {
+    server.enqueue(storedResponse(storedImpact(name, null)));
+    server.enqueue(storedResponse(storedImpact(name, 1)));
+
+    var result = client.analyze(List.of(target(name, true))).impacts().getFirst();
+
+    assertThat(result.direction()).isNotNull();
+    assertThat(result.sources().getFirst().factQuote()).isEqualTo(name + " revenue increased.");
+    assertThat(server.getRequestCount()).isEqualTo(2);
+    server.takeRequest(1, TimeUnit.SECONDS);
+    var correction = mapper.readTree(server.takeRequest(1, TimeUnit.SECONDS).getBody().readUtf8());
+    assertThat(correction.has("tools")).isFalse();
+    var contexts = new ArrayList<com.fasterxml.jackson.databind.JsonNode>();
+    for (var message : correction.path("input")) {
+      if (!message.path("role").asText().equals("user")) continue;
+      var content = mapper.readTree(message.path("content").asText());
+      if (content.has("analysisContexts")) contexts.add(content.path("analysisContexts"));
+    }
+    assertThat(contexts).hasSize(1);
+    assertThat(contexts.getFirst().get(0).path("assetName").asText()).isEqualTo(name);
+    assertThat(contexts.getFirst().get(0).path("context").path("direct").path("events")).hasSize(1);
+    verifyNoInteractions(documents);
+  }
+
+  @Test
+  void unresolvedStoredEvidenceStopsAfterOneCorrectionWithoutInventingNeutral() throws Exception {
+    server.enqueue(storedResponse(storedImpact("Acme", null)));
+    server.enqueue(storedResponse(storedImpact("Acme", null)));
+
+    var result = client.refresh(List.of(target("Acme", true)), "[]").impacts().getFirst();
+
+    assertThat(result.direction()).isNull();
+    assertThat(result.sources()).isEmpty();
+    assertThat(result.noNewNews()).isFalse();
+    assertThat(server.getRequestCount()).isEqualTo(2);
+    verifyNoInteractions(documents);
+  }
+
+  @Test
+  void correctsOnlyUnselectedAssetAndRetainsSuccessfulAsset() throws Exception {
+    server.enqueue(storedResponse(storedImpact("Acme", 1), storedImpact("Beta", null)));
+    server.enqueue(storedResponse(storedImpact("Beta", 2)));
+
+    var result = client.analyze(List.of(target("Acme", true), target("Beta", true)));
+
+    assertThat(result.impacts())
+        .hasSize(2)
+        .allSatisfy(impact -> assertThat(impact.direction()).isNotNull());
+    assertThat(
+            result.impacts().stream()
+                .filter(i -> i.assetName().equals("Acme"))
+                .findFirst()
+                .orElseThrow()
+                .sources()
+                .getFirst()
+                .factQuote())
+        .isEqualTo("Acme revenue increased.");
+    assertThat(server.getRequestCount()).isEqualTo(2);
+    server.takeRequest(1, TimeUnit.SECONDS);
+    var correction = server.takeRequest(1, TimeUnit.SECONDS).getBody().readUtf8();
+    assertThat(correction).contains("Beta").doesNotContain("Acme");
+    verifyNoInteractions(documents);
+  }
+
+  @Test
+  void failedCorrectionPreservesOtherSuccessfulAssets() throws Exception {
+    server.enqueue(storedResponse(storedImpact("Acme", 1), storedImpact("Beta", null)));
+    server.enqueue(new MockResponse().setResponseCode(503));
+
+    var result = client.analyze(List.of(target("Acme", true), target("Beta", true)));
+
+    assertThat(
+            result.impacts().stream()
+                .filter(i -> i.assetName().equals("Acme"))
+                .findFirst()
+                .orElseThrow()
+                .direction())
+        .isNotNull();
+    assertThat(
+            result.impacts().stream()
+                .filter(i -> i.assetName().equals("Beta"))
+                .findFirst()
+                .orElseThrow()
+                .direction())
+        .isNull();
+    assertThat(server.getRequestCount()).isEqualTo(2);
+    verifyNoInteractions(documents);
+  }
+
+  @Test
+  void recoveredModelAnswerStillRequiresValidReference() throws Exception {
+    server.enqueue(storedResponse(storedImpact("Acme", null)));
+    server.enqueue(storedResponse(storedImpact("Acme", 999)));
+
+    var result = client.analyze(List.of(target("Acme", true))).impacts().getFirst();
+    assertThat(result.direction()).isNull();
+    assertThat(result.sources()).isEmpty();
+    assertThat(server.getRequestCount()).isEqualTo(2);
+    verifyNoInteractions(documents);
+  }
+
+  private Map<String, Object> storedImpact(String name, Integer reference) {
+    var impact = new LinkedHashMap<String, Object>();
+    impact.put("assetName", name);
+    impact.put("direction", reference == null ? null : "POSITIVE");
+    impact.put("impactLevel", reference == null ? null : "MEDIUM");
+    impact.put("issueSummary", reference == null ? "근거를 확인하지 못했어요." : "매출이 증가했어요.");
+    impact.put("reason", reference == null ? "근거를 확인하지 못했어요." : "매출이 늘어 사업에 유리해요.");
+    impact.put("outlook", reference == null ? "" : "다음 매출 발표를 확인해야 해요.");
+    var proof = new LinkedHashMap<String, Object>();
+    proof.put("reference", reference);
+    proof.put("occurredOn", null);
+    impact.put("evidence", reference == null ? List.of() : List.of(proof));
+    return impact;
+  }
+
+  @SafeVarargs
+  private final MockResponse storedResponse(Map<String, Object>... impacts) throws Exception {
+    var text = mapper.writeValueAsString(Map.of("impacts", Arrays.asList(impacts)));
+    var body =
+        Map.of(
+            "status",
+            "completed",
+            "output",
+            List.of(
+                Map.of(
+                    "type",
+                    "message",
+                    "content",
+                    List.of(
+                        Map.of("type", "output_text", "text", text, "annotations", List.of())))));
+    return new MockResponse()
+        .setHeader("Content-Type", "application/json")
+        .setBody(mapper.writeValueAsString(body));
+  }
+
   private PortfolioAnalysisTarget withPrice(
       PortfolioAnalysisTarget target, PortfolioAnalysisPriceContext price) {
     var old = target.context();
@@ -176,11 +314,11 @@ class OpenAiPortfolioGroundedAnalysisTest {
     var today = LocalDate.now(ZoneId.of("Asia/Seoul"));
     var source =
         new PortfolioNewsEvidence.Source(
-            "source",
-            "https://example.com/earnings-2026",
-            "Acme earnings",
+            "source-" + name,
+            "https://example.com/earnings-" + name.replace(" ", "-"),
+            name + " earnings",
             today,
-            negative ? "Acme revenue decreased." : "Acme revenue increased.",
+            name + (negative ? " revenue decreased." : " revenue increased."),
             null,
             PortfolioNewsEvent.Change.INITIAL,
             null,

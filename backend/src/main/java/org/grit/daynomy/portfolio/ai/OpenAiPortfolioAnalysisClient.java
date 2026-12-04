@@ -349,8 +349,12 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
       var retryTargets =
           targets.stream()
               .filter(target -> missing.contains(target.assetName()))
-              // 직접 근거가 없다고 판단한 원문은 같은 입력으로 반복하지 않고 대체 원문을 찾는다.
-              .filter(target -> !unsupported.contains(target.assetName()))
+              // 저장된 직접 사건은 모델이 근거를 놓친 경우에도 기존 보완 단계에서 한 번 확인한다.
+              .filter(
+                  target ->
+                      !unsupported.contains(target.assetName())
+                          || (target.context() != null
+                              && !target.context().direct().events().isEmpty()))
               .filter(target -> !evidence.references(List.of(target)).isEmpty())
               .toList();
       if (!retryTargets.isEmpty()) {
@@ -365,6 +369,23 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
                 "developer",
                 "content",
                 "제공된 원문만 다시 확인하고 문체·근거 참조 검증을 통과하도록 반환하세요. 초안에서 이미 근거를 선택한 종목은 판단·문장 번호·수치·조건을 유지하고 설명 문체만 교정하세요. 원문 인용문은 서버가 연결합니다. evidence는 문장 번호와 확인된 사건 시점만 선택하고 원문을 다시 쓰지 마세요. 사용자에게 보여줄 설명은 한국어 존댓말로 작성하세요. issueSummary·reason에 넣은 연도는 선택한 근거의 제목·본문에 있어야 하며 발표일에서 추측한 연도는 제거하세요. 자료에 직접 근거가 없다면 판단을 만들지 마세요."));
+        if (retryTargets.stream().anyMatch(target -> unsupported.contains(target.assetName()))) {
+          log.atInfo()
+              .addKeyValue("event", "portfolio.analysis.stored_evidence.correction")
+              .addKeyValue("reason", "MODEL_EVIDENCE_NOT_SELECTED")
+              .addKeyValue(
+                  "targetCount",
+                  retryTargets.stream()
+                      .filter(target -> unsupported.contains(target.assetName()))
+                      .count())
+              .log("저장된 직접 근거의 미선택 보완");
+          input.add(
+              Map.of(
+                  "role",
+                  "developer",
+                  "content",
+                  "초안에서 근거를 선택하지 못한 종목은 analysisContexts.direct와 sources를 다시 대조하세요. 연결된 사건과 인용문이 해당 기업의 사업 영향을 뒷받침하면 reference를 선택해 분석하세요. 영향 크기나 실적 반영 시점이 불확실하다는 이유만으로 확인된 사건을 버리지 말고 그 한계를 설명하세요. 계획은 계획으로 유지하고, 실제 직접 근거가 없으면 판단을 만들거나 중립으로 대체하지 마세요."));
+        }
         if (!invalidFacts.isEmpty())
           input.add(
               Map.of(
@@ -581,14 +602,7 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
         if (!references.isEmpty() && allowed.containsAll(references))
           selected.put(name, references);
       }
-      var input = new ArrayList<>(createInput(targets, previousEvidence, evidence));
-      input.set(
-          input.size() - 1,
-          Map.of(
-              "role",
-              "user",
-              "content",
-              objectMapper.writeValueAsString(evidence.input(targets, selected))));
+      var input = new ArrayList<>(createInput(targets, previousEvidence, evidence, selected));
       input.add(Map.of("role", "user", "content", objectMapper.writeValueAsString(draft)));
       return input;
     } catch (JsonProcessingException invalid) {
@@ -1179,14 +1193,15 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
     return Map.of(
         "model", model,
         "reasoning", Map.of("effort", "low"),
-        "input", createInput(targets, previousEvidence, evidence),
+        "input", createInput(targets, previousEvidence, evidence, Map.of()),
         "text", createTextFormat(targets, evidence));
   }
 
   private List<Map<String, Object>> createInput(
       List<PortfolioAnalysisTarget> targets,
       String previousEvidence,
-      PortfolioAnalysisEvidence evidence) {
+      PortfolioAnalysisEvidence evidence,
+      Map<String, List<String>> selected) {
     var input = new ArrayList<Map<String, Object>>();
     input.add(Map.of("role", "developer", "content", PORTFOLIO_ANALYSIS_PROMPT));
     input.add(Map.of("role", "user", "content", createUserContent(targets)));
@@ -1211,7 +1226,10 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
     try {
       input.add(
           Map.of(
-              "role", "user", "content", objectMapper.writeValueAsString(evidence.input(targets))));
+              "role",
+              "user",
+              "content",
+              objectMapper.writeValueAsString(evidence.input(targets, selected))));
     } catch (JsonProcessingException exception) {
       throw analysisFailed();
     }
