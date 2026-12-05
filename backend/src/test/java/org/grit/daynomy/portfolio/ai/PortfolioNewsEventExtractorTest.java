@@ -106,6 +106,78 @@ class PortfolioNewsEventExtractorTest {
   }
 
   @Test
+  void sameFactWithAdjacentContextIsNotAConflict() throws Exception {
+    var input =
+        PortfolioNewsCollection.Source.from(
+            "https://example.com/story",
+            new PortfolioAnalysisSourceDocument(
+                "title", FACT + " Deliveries will start in December.", TODAY));
+    enqueue(
+        "completed",
+        "{\"events\":["
+            + EVENT
+            + ","
+            + EVENT.replace("\"factReference\":1", "\"factReference\":3")
+            + "]}");
+    var result = client.extract(input, TODAY);
+    assertThat(result).hasSize(1);
+    assertThat(result.getFirst().factQuote()).contains("Deliveries will start");
+  }
+
+  @Test
+  void uppercaseIdentityRemainsStable() throws Exception {
+    enqueue(
+        "completed",
+        "{\"events\":["
+            + EVENT.replace(
+                "signed the Aurora battery supply contract",
+                "SIGNED THE AURORA BATTERY SUPPLY CONTRACT")
+            + "]}");
+    assertThat(client.extract(source, TODAY).getFirst().identityQuote())
+        .isEqualTo("SIGNED THE AURORA BATTERY SUPPLY CONTRACT");
+  }
+
+  @Test
+  void correctionForAnotherCompanyCannotUseAnAdjacentFact() throws Exception {
+    var input =
+        PortfolioNewsCollection.Source.from(
+            "https://example.com/story",
+            new PortfolioAnalysisSourceDocument(
+                "title", "Correction: Beta misstated its revenue. " + FACT, TODAY));
+    enqueue(
+        "completed",
+        "{\"events\":["
+            + EVENT
+                .replace("\"factReference\":1", "\"factReference\":2")
+                .replace("\"correctionReference\":null", "\"correctionReference\":3")
+            + "]}");
+    assertThatThrownBy(() -> client.extract(input, TODAY))
+        .isInstanceOfSatisfying(
+            PortfolioNewsEventExtractor.ExtractionFailure.class,
+            failure -> assertThat(failure.reason()).isEqualTo("CORRECTION_UNVERIFIED"));
+  }
+
+  @Test
+  void repeatedSentenceUsesItsActualOccurrenceForAdjacentContext() throws Exception {
+    String sentence = "Acme issued its report.";
+    var input =
+        PortfolioNewsCollection.Source.from(
+            "https://example.com/story",
+            new PortfolioAnalysisSourceDocument(
+                "title",
+                sentence
+                    + " Unrelated background was reported. "
+                    + sentence
+                    + " It signed a supply agreement.",
+                TODAY));
+    enqueue("completed", "{\"events\":[]}");
+    client.extract(input, TODAY);
+    var request = mapper.readTree(server.takeRequest(1, TimeUnit.SECONDS).getBody().readUtf8());
+    var quotes = mapper.readTree(request.path("input").asText()).path("quotes");
+    assertThat(quotes.toString()).contains(sentence + " It signed a supply agreement.");
+  }
+
+  @Test
   void preservesContiguousContextForPronounsWithoutRewritingTheOriginal() throws Exception {
     String body =
         "Acme Corp announced its business update.  The company signed the Aurora battery supply contract.";

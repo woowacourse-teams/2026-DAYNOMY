@@ -78,6 +78,7 @@ class OpenAiPortfolioGroundedAnalysisTest {
     var result = client.refresh(List.of(target("Acme", false)), "[]");
     assertThat(result.impacts().getFirst().direction()).isNull();
     assertThat(result.impacts().getFirst().noNewNews()).isFalse();
+    assertThat(result.impacts().getFirst().expectedReaction()).contains("10% 하락", "USD");
     assertThat(server.getRequestCount()).isZero();
     verifyNoInteractions(documents);
   }
@@ -194,6 +195,7 @@ class OpenAiPortfolioGroundedAnalysisTest {
 
     assertThat(result.direction()).isNull();
     assertThat(result.sources()).isEmpty();
+    assertThat(result.expectedReaction()).contains("10% 하락", "USD");
     assertThat(result.noNewNews()).isFalse();
     assertThat(server.getRequestCount()).isEqualTo(2);
     verifyNoInteractions(documents);

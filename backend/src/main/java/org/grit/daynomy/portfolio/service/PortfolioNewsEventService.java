@@ -106,6 +106,13 @@ public class PortfolioNewsEventService {
             .addKeyValue("outcome", saved ? (events.isEmpty() ? "EMPTY" : "SUCCESS") : "DISCARDED")
             .addKeyValue("eventCount", saved ? events.size() : 0)
             .log("포트폴리오 사건 추출 종료");
+      } catch (RuntimeException failure) {
+        try {
+          repository.fail(claim.get(), "EVENT_PROCESSING_FAILED", clock.instant());
+        } catch (RuntimeException recordingFailure) {
+          log.warn("사건 처리 실패 기록 불가: errorType={}", recordingFailure.getClass().getSimpleName());
+        }
+        log.warn("원문 단위 사건 처리 실패: errorType={}", failure.getClass().getSimpleName());
       } finally {
         if (previous == null) MDC.remove("eventExtractionId");
         else MDC.put("eventExtractionId", previous);

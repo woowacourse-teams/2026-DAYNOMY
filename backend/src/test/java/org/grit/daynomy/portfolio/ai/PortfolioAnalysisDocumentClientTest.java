@@ -60,6 +60,20 @@ class PortfolioAnalysisDocumentClientTest {
   }
 
   @Test
+  void mainArticleWinsOverHeaderWithTheSameBodySelector() throws Exception {
+    try (var client = new PortfolioAnalysisDocumentClient()) {
+      var document =
+          client.parse(
+              """
+          <header><div class="article-body">Unrelated promotional summary.</div></header>
+          <main><div class="article-body">Acme cancelled its supply contract after weaker demand.</div></main>
+          """);
+      assertThat(document.body())
+          .isEqualTo("Acme cancelled its supply contract after weaker demand.");
+    }
+  }
+
+  @Test
   void selectsNewsBodyInsteadOfThePrecedingArticleSummary() throws Exception {
     try (var client = new PortfolioAnalysisDocumentClient()) {
       var document =

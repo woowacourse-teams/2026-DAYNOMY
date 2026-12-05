@@ -257,6 +257,24 @@ class PortfolioAssetIdentityRepositoryTest extends SharedDatabaseTest {
       identities.record(
           subject, PortfolioAssetIdentity.match(subject.subject(), identities.assets()), NOW);
     }
+    var subject =
+        new PortfolioAssetIdentityRepository.Subject(event.key(), event.subject(), "CONTRACT");
+    identities.record(subject, new PortfolioAssetIdentity.Match(first.getId(), "ALIAS"), NOW);
+    identities.record(
+        subject, new PortfolioAssetIdentity.Match(null, "UNMATCHED"), NOW.plusSeconds(1));
+    assertThat(
+            jdbc.sql("SELECT asset_id FROM portfolio_event_asset_matches WHERE event_key=:key")
+                .param("key", event.key())
+                .query(Long.class)
+                .single())
+        .isEqualTo(first.getId());
+    for (var name : pair) {
+      identities.record(
+          new PortfolioAssetIdentityRepository.Subject(
+              event.key(), name, "CONTRACT", source.key(), "v9"),
+          new PortfolioAssetIdentity.Match(null, "UNMATCHED"),
+          NOW.plusSeconds(1));
+    }
     var evidence =
         events.evidenceForAssets(
             List.of(first.getId(), second.getId(), unrelated.getId()), "v9", NOW);

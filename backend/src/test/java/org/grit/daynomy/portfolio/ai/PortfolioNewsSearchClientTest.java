@@ -40,6 +40,31 @@ class PortfolioNewsSearchClientTest {
     server.shutdown();
   }
 
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+  void failedSearchIsNotReportedAsAnEmptySuccessButValidCandidatesSurvive(boolean candidate)
+      throws Exception {
+    var urls = candidate ? List.of("https://press.example/verified") : List.<String>of();
+    var root =
+        mapper.readTree(
+            response(
+                "completed",
+                true,
+                "completed",
+                urls,
+                mapper.writeValueAsString(Map.of("urls", urls))));
+    ((com.fasterxml.jackson.databind.node.ArrayNode) root.path("output"))
+        .addObject()
+        .put("type", "web_search_call")
+        .put("status", "failed")
+        .putObject("action")
+        .put("type", "search");
+    server.enqueue(new MockResponse().setBody(root.toString()));
+    if (candidate) assertThat(client.search(target, date)).containsExactlyElementsOf(urls);
+    else
+      assertThatThrownBy(() -> client.search(target, date)).isInstanceOf(BusinessException.class);
+  }
+
   @Test
   void evidenceRecoveryExcludesPreviouslyReadArticleButKeepsOtherArticleOnSameHost()
       throws Exception {

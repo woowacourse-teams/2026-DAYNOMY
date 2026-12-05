@@ -248,7 +248,8 @@ public class PortfolioNewsEventExtractor {
                           .anyMatch(
                               other ->
                                   event.key().equals(other.key())
-                                      && (!event.factQuote().equals(other.factQuote())
+                                      && (!PortfolioNewsEvent.compatibleQuotes(
+                                              event.factQuote(), other.factQuote())
                                           || !java.util.Objects.equals(
                                               event.correctionQuote(), other.correctionQuote()))))
               .map(PortfolioNewsEvent::key)
@@ -272,12 +273,13 @@ public class PortfolioNewsEventExtractor {
             event.key(),
             event,
             (left, right) ->
-                left.withRelatedCompanies(
-                    java.util.stream.Stream.concat(
-                            left.relatedCompanies().stream(), right.relatedCompanies().stream())
-                        .distinct()
-                        .limit(5)
-                        .toList()));
+                (left.factQuote().length() >= right.factQuote().length() ? left : right)
+                    .withRelatedCompanies(
+                        java.util.stream.Stream.concat(
+                                left.relatedCompanies().stream(), right.relatedCompanies().stream())
+                            .distinct()
+                            .limit(5)
+                            .toList()));
       }
       var accepted = List.copyOf(unique.values());
       log.atInfo()
@@ -304,10 +306,13 @@ public class PortfolioNewsEventExtractor {
     String identity = text(item, "identityQuote", false);
     // 식별 문구는 원문 사실의 키일 뿐 별도 사실이 아니다. 정정 연결에는 추측한 키를 사용하지 않는다.
     String correction = referencedQuote(item, "correctionReference", quotes, true);
-    if (correction == null
-        && (identity.strip().length() < 20
-            || identity.length() > 300
-            || !fact.contains(identity))) {
+    if (correction != null) {
+      var sentences = BreakIterator.getSentenceInstance(Locale.US);
+      sentences.setText(correction);
+      sentences.first();
+      if (sentences.next() != correction.length()) throw invalid("CORRECTION_UNVERIFIED");
+    }
+    if (correction == null && !PortfolioNewsEvent.validIdentity(fact, identity)) {
       identity = fact.substring(0, Math.min(300, fact.length())).strip();
     }
     var draft =
@@ -402,13 +407,21 @@ public class PortfolioNewsEventExtractor {
   private Map<String, String> quotes(PortfolioNewsCollection.Source source) {
     var result = new LinkedHashMap<String, String>();
     var boundaries = BreakIterator.getSentenceInstance(Locale.US);
-    for (String paragraph : source.body().split("\\R")) {
+    var positions = new java.util.ArrayList<int[]>();
+    var paragraphs = java.util.regex.Pattern.compile("[^\\r\\n]+").matcher(source.body());
+    while (paragraphs.find()) {
+      String paragraph = paragraphs.group();
       boundaries.setText(paragraph);
       for (int start = boundaries.first(), end = boundaries.next();
           end != BreakIterator.DONE;
           start = end, end = boundaries.next()) {
         String sentence = paragraph.substring(start, end).strip();
-        if (!sentence.isBlank()) result.put(Integer.toString(result.size() + 1), sentence);
+        if (!sentence.isBlank()) {
+          result.put(Integer.toString(result.size() + 1), sentence);
+          int offset =
+              paragraphs.start() + start + paragraph.substring(start, end).indexOf(sentence);
+          positions.add(new int[] {offset, offset + sentence.length()});
+        }
       }
     }
     // 대명사의 선행 주체까지 확인할 수 있도록 원문에 연속으로 있는 두 문장도 제공한다.
@@ -417,8 +430,8 @@ public class PortfolioNewsEventExtractor {
     for (int index = 0; index + 1 < sentences.size(); index++) {
       String first = sentences.get(index);
       String second = sentences.get(index + 1);
-      int start = source.body().indexOf(first);
-      int end = source.body().indexOf(second, start + first.length());
+      int start = positions.get(index)[0];
+      int end = positions.get(index + 1)[0];
       if (start < 0 || end < 0) continue;
       String between = source.body().substring(start + first.length(), end);
       if (!between.isBlank() || between.contains("\n") || between.contains("\r")) continue;

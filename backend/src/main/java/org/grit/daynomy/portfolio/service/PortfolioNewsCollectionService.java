@@ -88,7 +88,7 @@ public class PortfolioNewsCollectionService {
           evidenceRecovery
               ? search.searchForEvidence(target, today, previousUrls)
               : search.search(target, today);
-      result = collectSources(urls);
+      result = collectSources(urls, today);
     } catch (PortfolioNewsSearchClient.CandidatesRejected failure) {
       rejectedCandidates = failure;
       result = PortfolioNewsCollection.failed("NO_USABLE_CANDIDATE");
@@ -96,7 +96,8 @@ public class PortfolioNewsCollectionService {
       // 예외 본문·요청·원문은 기록하지 않는다. 중단도 뉴스 없음으로 처리하지 않는다.
       result = PortfolioNewsCollection.failed("COLLECTION_FAILED");
     }
-    complete(claim.get(), result, started);
+    if (!complete(claim.get(), result, started))
+      return PortfolioNewsCollection.failed("RESERVATION_EXPIRED");
     var readable = result.sources().stream().map(PortfolioNewsCollection.Source::url).toList();
     var unavailable = urls.stream().filter(url -> !readable.contains(url)).toList();
     boolean emptySearch = result.status() == PortfolioNewsCollection.Status.EMPTY;
@@ -121,11 +122,11 @@ public class PortfolioNewsCollectionService {
                         ? search.searchAlternative(target, today, unavailable, urls)
                         : search.searchRejectedCandidates(target, today, rejectedCandidates))
                 .stream().limit(3 - result.sources().size()).toList();
-        replacement = collectSources(alternatives);
+        replacement = collectSources(alternatives, today);
       } catch (RuntimeException failure) {
         replacement = PortfolioNewsCollection.failed("RECOVERY_FAILED");
       }
-      complete(replacementClaim.get(), replacement, recoveryStarted);
+      if (!complete(replacementClaim.get(), replacement, recoveryStarted)) return result;
       if (replacement.sources().isEmpty()) return result;
       // 최초 실패 기록은 남기고, 복구된 원문을 기존 성공 원문과 함께 후속 검증에 전달한다.
       return new PortfolioNewsCollection(
@@ -144,9 +145,8 @@ public class PortfolioNewsCollectionService {
     }
   }
 
-  private PortfolioNewsCollection collectSources(List<String> urls) {
+  private PortfolioNewsCollection collectSources(List<String> urls, java.time.LocalDate today) {
     if (urls.isEmpty()) return PortfolioNewsCollection.collected(urls, Map.of());
-    var today = clock.instant().atZone(ZoneId.of("Asia/Seoul")).toLocalDate();
     var fetched = documents.fetchAll(urls);
     var accepted =
         new java.util.LinkedHashMap<
@@ -181,16 +181,17 @@ public class PortfolioNewsCollectionService {
         && deadline - System.nanoTime() >= TARGET_BUDGET.toNanos();
   }
 
-  private void complete(UUID runId, PortfolioNewsCollection result, long started) {
-    repository.complete(runId, result, clock.instant());
+  private boolean complete(UUID runId, PortfolioNewsCollection result, long started) {
+    boolean saved = repository.complete(runId, result, clock.instant());
     log.atInfo()
         .addKeyValue("event", "portfolio.news.collection.completed")
         .addKeyValue("runId", runId)
-        .addKeyValue("outcome", result.status().name())
+        .addKeyValue("outcome", saved ? result.status().name() : "DISCARDED")
         .addKeyValue("candidateCount", result.candidateCount())
-        .addKeyValue("collectedCount", result.sources().size())
+        .addKeyValue("collectedCount", saved ? result.sources().size() : 0)
         .addKeyValue("failureReason", result.failureReason())
         .addKeyValue("durationMs", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
         .log("포트폴리오 뉴스 원문 수집 종료");
+    return saved;
   }
 }

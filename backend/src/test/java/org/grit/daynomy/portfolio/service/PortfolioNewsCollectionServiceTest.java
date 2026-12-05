@@ -38,6 +38,11 @@ class PortfolioNewsCollectionServiceTest {
   private final PortfolioNewsTarget first = new PortfolioNewsTarget("macro:KR", "한국 경제");
   private final PortfolioNewsTarget second = new PortfolioNewsTarget("asset:1", "삼성전자");
 
+  @org.junit.jupiter.api.BeforeEach
+  void successfulPersistence() {
+    when(repository.complete(any(), any(), any())).thenReturn(true);
+  }
+
   @org.junit.jupiter.params.ParameterizedTest
   @org.junit.jupiter.params.provider.NullSource
   @org.junit.jupiter.params.provider.ValueSource(strings = {"2026-11-18", "2026-11-26"})
@@ -69,6 +74,70 @@ class PortfolioNewsCollectionServiceTest {
         .extracting(PortfolioNewsCollection.Source::url)
         .containsExactly(fresh);
     assertThat(result.failureReason()).isEqualTo("SOURCE_UNAVAILABLE");
+  }
+
+  @Test
+  void expiredInitialReservationDoesNotReturnUnsavedSources() {
+    when(repository.claim(second.key(), NOW, 18)).thenReturn(Optional.of(UUID.randomUUID()));
+    when(search.search(eq(second), any())).thenReturn(List.of("https://example.com/story"));
+    when(documents.fetchAll(anyList()))
+        .thenReturn(
+            Map.of(
+                "https://example.com/story",
+                Optional.of(
+                    new PortfolioAnalysisSourceDocument(
+                        "title", "body", LocalDate.of(2026, 11, 25)))));
+    when(repository.complete(any(), any(), any())).thenReturn(false);
+    var result = service.collect(second);
+    assertThat(result.sources()).isEmpty();
+    assertThat(result.failureReason()).isEqualTo("RESERVATION_EXPIRED");
+    verify(repository, times(1)).claim(anyString(), any(), anyInt());
+  }
+
+  @Test
+  void expiredRecoveryKeepsOnlyPersistedInitialSource() {
+    String good = "https://example.com/good",
+        bad = "https://example.com/bad",
+        replacement = "https://example.com/new";
+    when(repository.claim(anyString(), any(), anyInt())).thenReturn(Optional.of(UUID.randomUUID()));
+    when(repository.complete(any(), any(), any())).thenReturn(true, false);
+    when(search.search(eq(second), any())).thenReturn(List.of(good, bad));
+    var document =
+        Optional.of(
+            new PortfolioAnalysisSourceDocument("title", "body", LocalDate.of(2026, 11, 25)));
+    when(documents.fetchAll(List.of(good, bad))).thenReturn(Map.of(good, document));
+    when(search.searchAlternative(eq(second), any(), anyList(), anyList()))
+        .thenReturn(List.of(replacement));
+    when(documents.fetchAll(List.of(replacement))).thenReturn(Map.of(replacement, document));
+    assertThat(service.collect(second).sources())
+        .extracting(PortfolioNewsCollection.Source::url)
+        .containsExactly(good);
+  }
+
+  @Test
+  void searchWindowDoesNotShiftWhenResponseArrivesAfterMidnight() {
+    var clock = mock(Clock.class);
+    Instant before = Instant.parse("2026-11-25T14:59:59Z"), after = before.plusSeconds(2);
+    when(clock.instant()).thenReturn(before);
+    var collector =
+        new PortfolioNewsCollectionService(search, documents, repository, settings, clock);
+    when(repository.claim(anyString(), any(), anyInt())).thenReturn(Optional.of(UUID.randomUUID()));
+    when(search.search(eq(second), eq(LocalDate.of(2026, 11, 25))))
+        .thenAnswer(
+            call -> {
+              when(clock.instant()).thenReturn(after);
+              return List.of("https://example.com/story");
+            });
+    when(documents.fetchAll(anyList()))
+        .thenReturn(
+            Map.of(
+                "https://example.com/story",
+                Optional.of(
+                    new PortfolioAnalysisSourceDocument(
+                        "title", "body", LocalDate.of(2026, 11, 19)))));
+    assertThat(collector.collect(second).sources()).hasSize(1);
+    verify(search).search(eq(second), eq(LocalDate.of(2026, 11, 25)));
+    verifyNoMoreInteractions(search);
   }
 
   @Test
@@ -135,7 +204,12 @@ class PortfolioNewsCollectionServiceTest {
     order.verify(repository).claim("recovery:" + second.key(), NOW, 18);
     order.verify(search).searchRejectedCandidates(eq(second), any(), same(failure));
     order.verify(documents).fetchAll(List.of(url));
-    order.verify(repository).complete(eq(recovery), any(), eq(NOW));
+    var saved = ArgumentCaptor.forClass(PortfolioNewsCollection.class);
+    order.verify(repository).complete(eq(recovery), saved.capture(), eq(NOW));
+    assertThat(saved.getValue().status()).isEqualTo(PortfolioNewsCollection.Status.SUCCESS);
+    assertThat(saved.getValue().sources())
+        .extracting(PortfolioNewsCollection.Source::url)
+        .containsExactly(url);
     verifyNoMoreInteractions(search);
   }
 
@@ -228,7 +302,8 @@ class PortfolioNewsCollectionServiceTest {
     assertThat(service.collect(second).status()).isEqualTo(PortfolioNewsCollection.Status.EMPTY);
     verify(repository, times(2)).claim(anyString(), any(), anyInt());
     verify(search, never()).searchRejectedCandidates(any(), any(), any());
-    verify(search, never()).searchForEvidence(any(), any(), anyList());
+    verify(search).search(eq(second), any());
+    verifyNoMoreInteractions(search);
     verifyNoInteractions(documents);
   }
 
@@ -266,12 +341,22 @@ class PortfolioNewsCollectionServiceTest {
     var order = inOrder(repository, search);
     order.verify(repository).claim(second.key(), NOW, 18);
     order.verify(search).search(eq(second), any());
-    order.verify(repository).complete(eq(firstRun), any(), eq(NOW));
+    var initialSaved = ArgumentCaptor.forClass(PortfolioNewsCollection.class);
+    order.verify(repository).complete(eq(firstRun), initialSaved.capture(), eq(NOW));
+    assertThat(initialSaved.getValue().sources())
+        .extracting(PortfolioNewsCollection.Source::url)
+        .containsExactly(good);
     order.verify(repository).claim("recovery:" + second.key(), NOW, 18);
     order
         .verify(search)
         .searchAlternative(eq(second), any(), eq(List.of(bad)), eq(List.of(good, bad)));
-    order.verify(repository).complete(eq(recoveryRun), any(), eq(NOW));
+    var recoveredSaved = ArgumentCaptor.forClass(PortfolioNewsCollection.class);
+    order.verify(repository).complete(eq(recoveryRun), recoveredSaved.capture(), eq(NOW));
+    assertThat(recoveredSaved.getValue().status())
+        .isEqualTo(PortfolioNewsCollection.Status.SUCCESS);
+    assertThat(recoveredSaved.getValue().sources())
+        .extracting(PortfolioNewsCollection.Source::url)
+        .containsExactly(alternative);
     verify(search, times(1)).searchAlternative(any(), any(), anyList(), anyList());
   }
 

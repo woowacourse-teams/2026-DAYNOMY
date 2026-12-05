@@ -86,8 +86,16 @@ public class PortfolioGroundedInputService {
       selected = evidence.select(List.of(recovered));
     } catch (DataAccessException failure) {
       log.warn("보완된 분석 근거 조회 실패: assetId={}", recovered);
-      var unavailable = new PortfolioNewsEvidence.Group(List.of(), true, false);
-      selected = new PortfolioNewsEvidence(Map.of(recovered, unavailable), unavailable);
+      var old =
+          prepared.stream()
+              .filter(t -> recovered.equals(t.context().assetId()))
+              .findFirst()
+              .orElseThrow()
+              .context();
+      var retained =
+          new PortfolioNewsEvidence.Group(
+              old.direct().events(), true, old.direct().undatedSources());
+      selected = new PortfolioNewsEvidence(Map.of(recovered, retained), old.macro());
     }
     var refreshed = selected;
     return prepared.stream()

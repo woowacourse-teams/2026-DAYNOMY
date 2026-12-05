@@ -183,18 +183,30 @@ public class PortfolioAssetIdentityService {
   private void collectNews(UUID claim, PortfolioNewsTarget target) {
     PortfolioNewsCollection result;
     try {
-      var urls = search.search(target, today());
-      result =
-          PortfolioNewsCollection.collected(
-              urls, urls.isEmpty() ? Map.of() : documents.fetchAll(urls));
+      var date = today();
+      var urls = search.search(target, date);
+      Map<String, Optional<PortfolioAnalysisSourceDocument>> fetched =
+          urls.isEmpty() ? Map.of() : documents.fetchAll(urls);
+      var accepted = new LinkedHashMap<String, Optional<PortfolioAnalysisSourceDocument>>();
+      for (var url : urls)
+        accepted.put(
+            url,
+            fetched
+                .getOrDefault(url, Optional.empty())
+                .filter(
+                    d ->
+                        d.publishedOn() != null
+                            && !d.publishedOn().isBefore(date.minusDays(6))
+                            && !d.publishedOn().isAfter(date)));
+      result = PortfolioNewsCollection.collected(urls, accepted);
     } catch (RuntimeException failure) {
       result = PortfolioNewsCollection.failed("COLLECTION_FAILED");
     }
-    collections.complete(claim, result, clock.instant());
+    boolean saved = collections.complete(claim, result, clock.instant());
     log.atInfo()
         .addKeyValue("event", "portfolio.identity.news.completed")
         .addKeyValue("runId", claim)
-        .addKeyValue("outcome", result.status().name())
+        .addKeyValue("outcome", saved ? result.status().name() : "DISCARDED")
         .addKeyValue("failureReason", result.failureReason())
         .log("포트폴리오 별칭 뉴스 보완 종료");
   }

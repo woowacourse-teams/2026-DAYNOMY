@@ -392,9 +392,10 @@ public class PortfolioAnalysisDocumentClient implements AutoCloseable {
     var main = document.selectFirst("main, [role=main]");
     var scope = main == null ? document : main;
     // 제목용 main과 본문용 main이 분리된 문서도 명시적인 기사 본문을 먼저 찾는다.
-    var article =
-        document.selectFirst(
-            "#dic_area, [itemprop=articleBody], .entry-content, .article-content, .article-body, .post-contents, .content_desc, article.article-wrap01");
+    String articleSelector =
+        "#dic_area, [itemprop=articleBody], .entry-content, .article-content, .article-body, .post-contents, .content_desc, article.article-wrap01";
+    var article = scope.selectFirst(articleSelector);
+    if (article == null) article = document.selectFirst(articleSelector);
     if (article == null) article = scope.selectFirst("article");
     if (article == null) article = main;
     if (article == null) article = document.body();

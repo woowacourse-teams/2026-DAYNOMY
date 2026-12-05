@@ -70,6 +70,20 @@ public final class PortfolioAnalysisLiveEvaluation {
     evaluation.run();
   }
 
+  static Set<Long> matchedAssets(PortfolioNewsEvent event, List<PortfolioAssetIdentity> assets) {
+    var matched = new LinkedHashSet<Long>();
+    if (event.kind() == PortfolioNewsEvent.Kind.MACRO) matched.add(null);
+    else {
+      var actor = PortfolioAssetIdentity.match(event.subject(), assets);
+      if (actor.assetId() != null) matched.add(actor.assetId());
+    }
+    for (var company : event.relatedCompanies()) {
+      var related = PortfolioAssetIdentity.match(company, assets);
+      if (related.assetId() != null) matched.add(related.assetId());
+    }
+    return matched;
+  }
+
   private void run() throws Exception {
     var logger = (Logger) LoggerFactory.getLogger(PortfolioAnalysisCall.class);
     usage.start();
@@ -114,7 +128,7 @@ public final class PortfolioAnalysisLiveEvaluation {
                                 "candidateCount", result.candidateCount(),
                                 "readableSources", result.sources().size(),
                                 "failureReason", Objects.toString(result.failureReason(), "")));
-                        return null;
+                        return true;
                       })
                   .when(repository)
                   .complete(any(), any(), any());
@@ -161,8 +175,8 @@ public final class PortfolioAnalysisLiveEvaluation {
                             "identityStatus", match.kind(),
                             "assetId", Objects.toString(match.assetId(), "UNMATCHED"),
                             "occurredOn", Objects.toString(event.occurredOn(), "UNKNOWN")));
-                    if (match.assetId() == null && event.kind() != PortfolioNewsEvent.Kind.MACRO)
-                      continue;
+                    var matchedAssets = matchedAssets(event, assets);
+                    if (matchedAssets.isEmpty()) continue;
                     var proof =
                         new PortfolioNewsEvidence.Source(
                             source.key(),
@@ -176,16 +190,17 @@ public final class PortfolioAnalysisLiveEvaluation {
                             Instant.now(),
                             source.bodyTruncated(),
                             PortfolioNewsEvidence.DateBasis.PUBLICATION);
-                    candidates.add(
-                        new PortfolioNewsEvidence.Candidate(
-                            match.assetId(),
-                            event.key(),
-                            event.subject(),
-                            event.kind(),
-                            event.occurredOn(),
-                            proof,
-                            false,
-                            false));
+                    for (Long matchedAsset : matchedAssets)
+                      candidates.add(
+                          new PortfolioNewsEvidence.Candidate(
+                              matchedAsset,
+                              event.key(),
+                              event.subject(),
+                              event.kind(),
+                              event.occurredOn(),
+                              proof,
+                              false,
+                              false));
                   }
                 } catch (RuntimeException failure) {
                   extractionFailures.add(failure.getClass().getSimpleName());
@@ -259,10 +274,19 @@ public final class PortfolioAnalysisLiveEvaluation {
           "controlled_new",
           () -> client.refresh(List.of(unknown), "[]"));
     } finally {
-      writeReport();
-      logger.detachAppender(usage);
-      usage.stop();
-      documents.close();
+      try {
+        writeReport();
+      } finally {
+        try {
+          logger.detachAppender(usage);
+        } finally {
+          try {
+            usage.stop();
+          } finally {
+            documents.close();
+          }
+        }
+      }
     }
   }
 

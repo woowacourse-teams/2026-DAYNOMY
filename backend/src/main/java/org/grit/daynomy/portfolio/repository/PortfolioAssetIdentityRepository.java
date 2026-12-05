@@ -113,6 +113,7 @@ public class PortfolioAssetIdentityRepository {
               """
           UPDATE portfolio_news_event_companies SET asset_id=:asset,match_kind=:kind,checked_at=:now
           WHERE event_key=:key AND source_key=:source AND extraction_version=:version AND company_name=:name
+            AND NOT (match_kind IN ('NAME','ALIAS') AND :kind='UNMATCHED')
           """)
           .param("asset", match.assetId())
           .param("kind", match.kind())
@@ -129,6 +130,7 @@ public class PortfolioAssetIdentityRepository {
       INSERT INTO portfolio_event_asset_matches(event_key,asset_id,match_kind,checked_at)
       SELECT :key,:asset,:kind,:now WHERE EXISTS (SELECT 1 FROM portfolio_news_events WHERE event_key=:key)
       ON CONFLICT(event_key) DO UPDATE SET asset_id=EXCLUDED.asset_id,match_kind=EXCLUDED.match_kind,checked_at=EXCLUDED.checked_at
+      WHERE NOT (portfolio_event_asset_matches.match_kind IN ('NAME','ALIAS') AND EXCLUDED.match_kind='UNMATCHED')
       """)
         .param("key", subject.eventKey())
         .param("asset", match.assetId())

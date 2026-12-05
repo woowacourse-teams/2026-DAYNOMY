@@ -13,6 +13,34 @@ class PortfolioNewsEventTest {
   private static final String IDENTITY = "signed the Aurora battery supply contract";
 
   @Test
+  void relatedCompaniesMustBeIndependentNamesIncludingKoreanParticles() {
+    var event =
+        new PortfolioNewsEvent(
+            "key",
+            "Envisa",
+            PortfolioNewsEvent.Kind.CONTRACT,
+            TODAY,
+            "identity",
+            "Envisa signed a five-year supply agreement.",
+            null);
+    assertThatThrownBy(() -> event.withRelatedCompanies(java.util.List.of("Visa")))
+        .hasMessage("INVALID_RELATED_COMPANY");
+    var korean =
+        new PortfolioNewsEvent(
+            "key",
+            "Visa",
+            PortfolioNewsEvent.Kind.CONTRACT,
+            TODAY,
+            "identity",
+            "Visa가 계약을 발표했고 삼성전자와 공급 계약을 맺었다.",
+            null);
+    assertThat(korean.withRelatedCompanies(java.util.List.of("Visa", "삼성전자")).relatedCompanies())
+        .hasSize(2);
+    assertThatThrownBy(() -> korean.withRelatedCompanies(java.util.List.of("삼성")))
+        .hasMessage("INVALID_RELATED_COMPANY");
+  }
+
+  @Test
   void distinguishesIdentityLengthFromIdentityMismatchAndSubjectMismatch() {
     assertThatThrownBy(
             () -> verify("https://example.com/one", FACT, draft("short", FACT, OCCURRED, null)))

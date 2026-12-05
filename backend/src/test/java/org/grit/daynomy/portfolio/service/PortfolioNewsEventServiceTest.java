@@ -30,6 +30,42 @@ class PortfolioNewsEventServiceTest {
       new PortfolioNewsCollectionSettings(6, 18, Duration.ofMinutes(2), Duration.ofDays(7));
 
   @Test
+  void persistenceFailureKeepsSavedEventsAndContinuesWithLaterSources() {
+    var one = source("https://example.com/one");
+    var two = source("https://example.com/two");
+    var three = source("https://example.com/three");
+    var first = UUID.randomUUID();
+    var second = UUID.randomUUID();
+    var third = UUID.randomUUID();
+    var event =
+        new org.grit.daynomy.portfolio.domain.PortfolioNewsEvent(
+            "event",
+            "Acme",
+            org.grit.daynomy.portfolio.domain.PortfolioNewsEvent.Kind.CONTRACT,
+            null,
+            "identity",
+            "fact",
+            null);
+    when(extractor.version()).thenReturn("v1");
+    when(repository.claim(anyString(), eq("v1"), eq(NOW), eq(18)))
+        .thenReturn(Optional.of(first), Optional.of(second), Optional.of(third));
+    when(extractor.extract(any(), any())).thenReturn(List.of(event));
+    when(repository.complete(eq(first), any(), anyString(), anyList(), any())).thenReturn(true);
+    when(repository.complete(eq(second), any(), anyString(), anyList(), any()))
+        .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("unavailable"));
+    when(repository.complete(eq(third), any(), anyString(), anyList(), any())).thenReturn(true);
+    doThrow(new org.springframework.dao.DataAccessResourceFailureException("unavailable"))
+        .when(repository)
+        .fail(eq(second), anyString(), any());
+    assertThat(
+            service(true)
+                .processSources(
+                    List.of(one, two, three), System.nanoTime() + Duration.ofMinutes(2).toNanos()))
+        .containsExactly(event, event);
+    verify(repository).complete(eq(third), eq(three), anyString(), anyList(), any());
+  }
+
+  @Test
   void persistsTheSafeValidationReasonInsteadOfCollapsingItIntoGenericFailure() {
     var source = source("https://example.com/one");
     var id = UUID.randomUUID();

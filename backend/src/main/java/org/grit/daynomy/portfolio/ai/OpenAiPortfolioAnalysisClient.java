@@ -212,7 +212,7 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
                 null,
                 null,
                 "확인된 직접 근거가 부족해 판단을 보류했어요.",
-                "",
+                expectedReaction(target, null, false),
                 "",
                 "검증된 사건 자료를 더 확인해야 해요.",
                 "",
@@ -1714,7 +1714,9 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
                 insufficient
                     ? "판단에 필요한 근거를 확인하지 못했어요."
                     : prose(impactNode, "issueSummary", validateProse),
-                insufficient ? "" : expectedReaction(target, impactNode, validateProse),
+                insufficient && target.context() == null
+                    ? ""
+                    : expectedReaction(target, impactNode, validateProse),
                 insufficient ? "" : prose(impactNode, "outlook", validateProse),
                 insufficient
                     ? "판단에 필요한 근거를 확인하지 못했어요."

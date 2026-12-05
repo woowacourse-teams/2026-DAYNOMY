@@ -20,6 +20,38 @@ class PortfolioGroundedInputServiceTest {
       new PortfolioNewsEvidence.Group(List.of(), false, false);
 
   @Test
+  void failedRecoveryReadPreservesExistingDirectAndMacroEvidence() {
+    var recovery = mock(PortfolioEvidenceRecoveryService.class);
+    var service =
+        new PortfolioGroundedInputService(identities, evidence, prices, clock, true, recovery);
+    when(identities.assets())
+        .thenReturn(
+            List.of(new PortfolioAssetIdentity(1L, "One", null, "ONE", "NASDAQ", List.of())));
+    var event =
+        new PortfolioNewsEvidence.Event(
+            "key",
+            "One",
+            PortfolioNewsEvent.Kind.EARNINGS,
+            null,
+            LocalDate.of(2026, 11, 26),
+            List.of());
+    var existing = new PortfolioNewsEvidence.Group(List.of(event), true, false);
+    var macro = new PortfolioNewsEvidence.Group(List.of(event), false, false);
+    when(evidence.select(List.of(1L)))
+        .thenReturn(new PortfolioNewsEvidence(Map.of(1L, existing), macro))
+        .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("unavailable"));
+    when(recovery.recover(anyList())).thenReturn(1L);
+    var result =
+        service
+            .prepareForAnalysis(List.of(new PortfolioAnalysisTarget("One")))
+            .getFirst()
+            .context();
+    assertThat(result.direct().events()).containsExactly(event);
+    assertThat(result.direct().pendingSourceUpdates()).isTrue();
+    assertThat(result.macro()).isEqualTo(macro);
+  }
+
+  @Test
   void disabledDoesNotReadSourcesOrPrices() {
     var targets = List.of(new PortfolioAnalysisTarget("NVIDIA"));
     assertThat(service(false).prepare(targets)).isSameAs(targets);

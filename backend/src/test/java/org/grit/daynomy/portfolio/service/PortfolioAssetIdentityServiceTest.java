@@ -45,6 +45,66 @@ class PortfolioAssetIdentityServiceTest {
   }
 
   @Test
+  void aliasRecoveryNewsRejectsUndatedStaleAndFutureArticlesButKeepsRecentArticle() {
+    pending();
+    var aliasRun = UUID.randomUUID();
+    var newsRun = UUID.randomUUID();
+    when(collections.claim(anyString(), eq(NOW), eq(18)))
+        .thenReturn(Optional.of(aliasRun), Optional.of(newsRun));
+    when(identities.assets())
+        .thenReturn(
+            List.of(asset),
+            List.of(
+                new PortfolioAssetIdentity(
+                    1, asset.name(), null, "NVDA", "NASDAQ", List.of("엔비디아"))));
+    String identity = "https://example.com/identity";
+    when(search.searchIdentity(any(), any())).thenReturn(List.of(identity));
+    when(documents.fetchAll(List.of(identity)))
+        .thenReturn(
+            Map.of(
+                identity,
+                Optional.of(
+                    new PortfolioAnalysisSourceDocument("title", "엔비디아(NASDAQ: NVDA)", null))));
+    when(identities.saveAlias(
+            eq(aliasRun), eq(asset), eq("엔비디아"), eq(identity), anyString(), eq(NOW)))
+        .thenReturn(true);
+    var urls =
+        List.of(
+            "https://example.com/recent",
+            "https://example.com/undated",
+            "https://example.com/stale",
+            "https://example.com/future");
+    var today = LocalDate.of(2026, 11, 25);
+    when(search.search(any(), eq(today))).thenReturn(urls);
+    var fetched = new LinkedHashMap<String, Optional<PortfolioAnalysisSourceDocument>>();
+    fetched.put(
+        urls.get(0),
+        Optional.of(
+            new PortfolioAnalysisSourceDocument("title", "recent news", today.minusDays(6))));
+    fetched.put(
+        urls.get(1),
+        Optional.of(new PortfolioAnalysisSourceDocument("title", "undated news", null)));
+    fetched.put(
+        urls.get(2),
+        Optional.of(
+            new PortfolioAnalysisSourceDocument("title", "stale news", today.minusDays(7))));
+    fetched.put(
+        urls.get(3),
+        Optional.of(
+            new PortfolioAnalysisSourceDocument("title", "future news", today.plusDays(1))));
+    when(documents.fetchAll(urls)).thenReturn(fetched);
+    service(true).resolve();
+    var saved = ArgumentCaptor.forClass(PortfolioNewsCollection.class);
+    verify(collections).complete(eq(newsRun), saved.capture(), eq(NOW));
+    assertThat(saved.getValue().sources())
+        .extracting(PortfolioNewsCollection.Source::url)
+        .containsExactly(urls.getFirst());
+    assertThat(saved.getValue().status()).isEqualTo(PortfolioNewsCollection.Status.PARTIAL);
+    verify(identities)
+        .saveAlias(eq(aliasRun), eq(asset), eq("엔비디아"), eq(identity), anyString(), eq(NOW));
+  }
+
+  @Test
   void organizationActorAndMultipleCompaniesAreMatchedSeparatelyWithoutSubstringGuessing() {
     var other = new PortfolioAssetIdentity(2, "Beta", null, "BETA", "NASDAQ", List.of());
     var actor =

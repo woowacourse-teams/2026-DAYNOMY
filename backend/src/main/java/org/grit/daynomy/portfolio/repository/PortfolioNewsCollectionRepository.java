@@ -35,8 +35,7 @@ public class PortfolioNewsCollectionRepository {
         )
         SELECT t.key, t.query FROM targets t
         LEFT JOIN portfolio_news_collection_runs r ON r.target_key = t.key
-        GROUP BY t.key, t.query ORDER BY CASE WHEN t.key LIKE 'macro:%' THEN 0 ELSE 1 END,
-          max(r.started_at) NULLS FIRST, t.key LIMIT :limit
+        GROUP BY t.key, t.query ORDER BY max(r.started_at) NULLS FIRST, CASE WHEN t.key LIKE 'macro:%' THEN 0 ELSE 1 END, t.key LIMIT :limit
         """)
         .param("limit", limit)
         .query((rs, row) -> new PortfolioNewsTarget(rs.getString("key"), rs.getString("query")))
@@ -108,7 +107,7 @@ public class PortfolioNewsCollectionRepository {
   }
 
   @Transactional
-  public void complete(UUID id, PortfolioNewsCollection result, Instant now) {
+  public boolean complete(UUID id, PortfolioNewsCollection result, Instant now) {
     String keys;
     try {
       keys =
@@ -131,7 +130,7 @@ public class PortfolioNewsCollectionRepository {
             .param("reason", result.failureReason())
             .param("id", id)
             .update();
-    if (updated == 0) return;
+    if (updated == 0) return false;
     for (var source : result.sources()) {
       jdbc.sql(
               """
@@ -152,6 +151,7 @@ public class PortfolioNewsCollectionRepository {
           .param("now", Timestamp.from(now))
           .update();
     }
+    return true;
   }
 
   @Transactional

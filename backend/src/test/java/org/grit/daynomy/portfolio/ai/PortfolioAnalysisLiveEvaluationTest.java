@@ -6,9 +6,54 @@ import java.util.List;
 import java.util.Map;
 import org.grit.daynomy.market.domain.asset.ImpactDirection;
 import org.grit.daynomy.market.domain.asset.ImpactLevel;
+import org.grit.daynomy.portfolio.domain.*;
 import org.junit.jupiter.api.Test;
 
 class PortfolioAnalysisLiveEvaluationTest {
+  @Test
+  void matchesRelatedCompaniesWhenTheActorIsAnOrganizationAndDeduplicatesTheActor() {
+    var assets =
+        List.of(
+            new PortfolioAssetIdentity(1, "Acme", null, "ACME", "NASDAQ", List.of()),
+            new PortfolioAssetIdentity(2, "Beta", null, "BETA", "NASDAQ", List.of()));
+    var event =
+        new PortfolioNewsEvent(
+                "event",
+                "Trade committee",
+                PortfolioNewsEvent.Kind.REGULATION,
+                null,
+                "identity",
+                "The Trade committee approved Acme and Beta permits.",
+                null)
+            .withRelatedCompanies(List.of("Acme", "Beta"));
+    assertThat(PortfolioAnalysisLiveEvaluation.matchedAssets(event, assets))
+        .containsExactly(1L, 2L);
+    var actor =
+        new PortfolioNewsEvent(
+                "event",
+                "Acme",
+                PortfolioNewsEvent.Kind.CONTRACT,
+                null,
+                "identity",
+                "Acme and Beta signed a supply contract.",
+                null)
+            .withRelatedCompanies(List.of("Acme", "Beta"));
+    assertThat(PortfolioAnalysisLiveEvaluation.matchedAssets(actor, assets))
+        .containsExactly(1L, 2L);
+    var macro =
+        new PortfolioNewsEvent(
+            "macro",
+            "Trade committee",
+            PortfolioNewsEvent.Kind.MACRO,
+            null,
+            "identity",
+            "The Trade committee announced a policy change.",
+            null);
+    assertThat(PortfolioAnalysisLiveEvaluation.matchedAssets(macro, assets))
+        .hasSize(1)
+        .containsNull();
+  }
+
   @Test
   void matchedButUnselectedEventsAreNotReadyForAnalysis() {
     assertThat(

@@ -69,8 +69,12 @@ public class PortfolioNewsEventRepository {
             """
       WITH observed_sources AS (
         SELECT source_key,url,title,published_on,body_truncated,eligible_for_events,
-          CASE WHEN last_collected_at<=:asOf THEN last_collected_at ELSE first_collected_at END AS last_seen
-        FROM portfolio_news_sources WHERE first_collected_at<=:asOf
+          CASE WHEN last_collected_at<=:asOf THEN last_collected_at
+          ELSE greatest(first_collected_at,
+            (SELECT max(r.completed_at) FROM portfolio_news_collection_runs r
+              WHERE r.completed_at<=:asOf AND r.status IN ('SUCCESS','PARTIAL')
+                AND jsonb_exists(r.source_keys, s.source_key))) END AS last_seen
+        FROM portfolio_news_sources s WHERE first_collected_at<=:asOf AND eligible_for_events=true
       )
       SELECT DISTINCT e.event_key,e.subject,e.event_type,e.occurred_on,m.asset_id,
         s.source_key,s.url,s.title,s.published_on,s.body_truncated,

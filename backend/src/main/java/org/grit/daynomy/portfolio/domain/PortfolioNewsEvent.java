@@ -44,7 +44,7 @@ public record PortfolioNewsEvent(
                     name == null
                         || name.strip().length() < 2
                         || name.length() > 200
-                        || !normalize(factQuote).contains(normalize(name))))
+                        || !containsCompany(factQuote, name)))
       throw invalid("INVALID_RELATED_COMPANY");
     return new PortfolioNewsEvent(
         key,
@@ -149,6 +149,27 @@ public record PortfolioNewsEvent(
 
   private static IllegalArgumentException invalid(String reason) {
     return new IllegalArgumentException(reason);
+  }
+
+  public static boolean containsCompany(String fact, String name) {
+    return Pattern.compile(
+            "(?<![\\p{L}\\p{N}_])"
+                + Pattern.quote(normalize(name))
+                + "(?:(?:에게|에서|으로|과|와|은|는|이|가|을|를|의|에|도|만))?(?![\\p{L}\\p{N}_])")
+        .matcher(normalize(fact))
+        .find();
+  }
+
+  public static boolean validIdentity(String fact, String identity) {
+    return identity != null
+        && normalize(identity).length() >= 20
+        && identity.length() <= 300
+        && normalize(fact).contains(normalize(identity));
+  }
+
+  public static boolean compatibleQuotes(String first, String second) {
+    return normalize(first).contains(normalize(second))
+        || normalize(second).contains(normalize(first));
   }
 
   private static String normalize(String text) {

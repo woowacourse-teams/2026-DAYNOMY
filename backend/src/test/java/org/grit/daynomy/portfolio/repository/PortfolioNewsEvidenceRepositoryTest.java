@@ -34,6 +34,55 @@ class PortfolioNewsEvidenceRepositoryTest extends SharedDatabaseTest {
   @Autowired TestEntityManager em;
   @Autowired JdbcClient jdbc;
 
+  @Autowired PortfolioNewsCollectionRepository collections;
+
+  @Test
+  void identityOnlySnapshotCannotSupersedeVerifiedNews() {
+    long asset = asset("ONE");
+    String url = "https://example.com/article";
+    publish(source(url, "verified fact", NOW), "event", asset, "NAME", "v1", null, NOW);
+    var identity = source(url, "identity page", NOW.plusSeconds(1));
+    jdbc.sql("UPDATE portfolio_news_sources SET eligible_for_events=false WHERE source_key=:key")
+        .param("key", identity.key())
+        .update();
+    var rows = repository.evidenceForAssets(List.of(asset), "v1", NOW.plusSeconds(2));
+    assertThat(rows).hasSize(1);
+    assertThat(rows.getFirst().superseded()).isFalse();
+    assertThat(rows.getFirst().pendingSourceUpdate()).isFalse();
+  }
+
+  @Test
+  void historicalCutoffUsesReobservationBeforeCutoffEvenAfterAnotherCollection() {
+    long asset = asset("ONE");
+    String url = "https://example.com/article";
+    var original = source(url, "original fact", NOW);
+    publish(original, "original", asset, "NAME", "v1", null, NOW);
+    publish(
+        source(url, "changed fact", NOW.plusSeconds(1)),
+        "changed",
+        asset,
+        "NAME",
+        "v1",
+        null,
+        NOW.plusSeconds(1));
+    var result =
+        PortfolioNewsCollection.collected(
+            List.of(url),
+            Map.of(
+                url,
+                Optional.of(new PortfolioAnalysisSourceDocument("title", "original fact", TODAY))));
+    for (int seconds : List.of(2, 4)) {
+      var at = NOW.plusSeconds(seconds);
+      var run = collections.claim("asset:repeat" + seconds, at, 18).orElseThrow();
+      assertThat(collections.complete(run, result, at)).isTrue();
+    }
+    var rows = repository.evidenceForAssets(List.of(asset), "v1", NOW.plusSeconds(3));
+    assertThat(
+            PortfolioNewsEvidence.select(List.of(asset), rows, TODAY).assets().get(asset).events())
+        .extracting(PortfolioNewsEvidence.Event::key)
+        .containsExactly("original");
+  }
+
   @Test
   void returnsOnlyRequestedAssetsSharedMacroAndCurrentSuccessfulExtraction() {
     long first = asset("ONE"), other = asset("TWO");

@@ -39,6 +39,26 @@ class PortfolioNewsCollectionRepositoryTest extends SharedDatabaseTest {
   @Autowired private TestEntityManager entityManager;
 
   @Test
+  void singleDailySlotEventuallyCollectsHeldAssetsInsteadOfRepeatingMacro() {
+    var asset =
+        entityManager.persist(
+            Asset.listedStock(
+                "Acme", "ACME", StockMarket.NASDAQ, null, LocalDate.of(2026, 11, 25)));
+    hold(asset);
+    entityManager.flush();
+    var seen = new java.util.ArrayList<String>();
+    for (int day = 0; day < 3; day++) {
+      var at = NOW.plusSeconds(day * 86400L);
+      var target = repository.targets(1).getFirst();
+      seen.add(target.key());
+      var run = repository.claim(target.key(), at, 1).orElseThrow();
+      assertThat(repository.complete(run, PortfolioNewsCollection.failed("SEARCH_FAILED"), at))
+          .isTrue();
+    }
+    assertThat(seen).containsExactly("macro:KR", "macro:US", "asset:" + asset.getId());
+  }
+
+  @Test
   void evidenceRecoveryOnlyExcludesRecentSourcesOfTheSameAsset() {
     var run = repository.claim("asset:123", NOW, 18).orElseThrow();
     var source = collected("same-asset");
@@ -118,7 +138,7 @@ class PortfolioNewsCollectionRepositoryTest extends SharedDatabaseTest {
   void expiredReservationCannotOverwriteANewerRun() {
     var old = repository.claim("macro:KR", NOW, 10).orElseThrow();
     assertThat(repository.claim("macro:US", NOW.plusSeconds(301), 10)).isPresent();
-    repository.complete(old, collected("original"), NOW.plusSeconds(302));
+    assertThat(repository.complete(old, collected("original"), NOW.plusSeconds(302))).isFalse();
     assertThat(
             jdbc.sql("SELECT status FROM portfolio_news_collection_runs WHERE id=:id")
                 .param("id", old)

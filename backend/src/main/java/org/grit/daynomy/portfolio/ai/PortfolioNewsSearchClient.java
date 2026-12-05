@@ -277,12 +277,14 @@ public class PortfolioNewsSearchClient {
         throw invalidResponse("INCOMPLETE_RESPONSE");
       var consulted = new LinkedHashSet<String>();
       boolean searched = false;
+      boolean searchFailed = false;
       boolean sourceListPresent = false;
       String output = null;
       for (var item : root.path("output")) {
         if ("web_search_call".equals(item.path("type").asText())) {
           if (!"completed".equals(item.path("status").asText())) {
             rejected("SEARCH_ACTION_FAILED");
+            searchFailed = true;
             continue;
           }
           var action = item.path("action");
@@ -341,6 +343,7 @@ public class PortfolioNewsSearchClient {
       if (parsed == null) throw invalidResponse("EMPTY_OUTPUT");
       JsonNode urls = parsed.path("urls");
       if (!urls.isArray() || urls.size() > MAX_SOURCES) throw invalidResponse("INVALID_URL_ARRAY");
+      if (urls.isEmpty() && searchFailed) throw invalidResponse("SEARCH_ACTION_FAILED");
       var rejectedReasons = new LinkedHashSet<String>();
       var selected = new LinkedHashSet<String>();
       for (var url : urls) {
