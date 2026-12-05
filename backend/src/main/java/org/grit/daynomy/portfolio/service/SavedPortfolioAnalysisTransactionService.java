@@ -38,7 +38,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class SavedPortfolioAnalysisTransactionService {
 
-  private static final String ANALYSIS_VERSION = "portfolio-v15-initial-90-days-price";
+  private static final String ANALYSIS_VERSION = "portfolio-v16-event-status";
   private static final int RETAINED_ANALYSES = 10;
 
   private final PortfolioRepository portfolios;

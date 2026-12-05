@@ -8,6 +8,8 @@ import static org.mockito.Mockito.when;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.Map;
 import java.util.stream.Collectors;
 import okhttp3.mockwebserver.MockResponse;
@@ -49,7 +51,9 @@ class PortfolioAnalysisCallTest {
   void logsEachHttpCallWithoutPublishingTheBodyOrCredentials(String phase) {
     String response =
         """
-        {"id":"resp_test123","usage":{"input_tokens":120,"output_tokens":0},
+        {"id":"resp_test123","usage":{"input_tokens":120,"output_tokens":40,
+         "input_tokens_details":{"cached_tokens":80},
+         "output_tokens_details":{"reasoning_tokens":10}},
          "output":"secret-analysis"}
         """;
     server.enqueue(new MockResponse().setBody(response));
@@ -64,7 +68,9 @@ class PortfolioAnalysisCallTest {
           .containsEntry("outcome", "SUCCESS")
           .containsEntry("responseId", "resp_test123")
           .containsEntry("inputTokens", 120L)
-          .containsEntry("outputTokens", 0L);
+          .containsEntry("outputTokens", 40L)
+          .containsEntry("cachedInputTokens", 80L)
+          .containsEntry("reasoningTokens", 10L);
       assertThat(event.getMDCPropertyMap())
           .containsEntry("requestId", "test-request")
           .containsEntry("batchNumber", "2");
@@ -95,7 +101,76 @@ class PortfolioAnalysisCallTest {
     assertThat(appender.list).hasSize(1);
     assertThat(fields(appender.list.getFirst()))
         .containsEntry("outcome", "SUCCESS")
-        .doesNotContainKeys("inputTokens", "outputTokens");
+        .doesNotContainKeys("inputTokens", "outputTokens", "cachedInputTokens", "reasoningTokens");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"0", "2147483648"})
+  void recordsZeroAndLargeDetailedTokenCounts(String count) {
+    String response =
+        """
+        {"usage":{"input_tokens":%s,"output_tokens":%s,
+         "input_tokens_details":{"cached_tokens":%s},
+         "output_tokens_details":{"reasoning_tokens":%s}}}
+        """
+            .formatted(count, count, count, count);
+    server.enqueue(new MockResponse().setBody(response));
+
+    assertThat(PortfolioAnalysisCall.execute(request(), "initial", "test-model"))
+        .isEqualTo(response);
+
+    assertThat(appender.list).hasSize(1);
+    assertThat(fields(appender.list.getFirst()))
+        .containsEntry("cachedInputTokens", Long.parseLong(count))
+        .containsEntry("reasoningTokens", Long.parseLong(count));
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "{}",
+        "{\"input_tokens_details\":null,\"output_tokens_details\":null}",
+        "{\"input_tokens_details\":[],\"output_tokens_details\":\"invalid\"}",
+        "{\"input_tokens_details\":{},\"output_tokens_details\":{}}",
+        "{\"input_tokens_details\":{\"cached_tokens\":null},\"output_tokens_details\":{\"reasoning_tokens\":null}}",
+        "{\"input_tokens_details\":{\"cached_tokens\":-1},\"output_tokens_details\":{\"reasoning_tokens\":-1}}",
+        "{\"input_tokens_details\":{\"cached_tokens\":\"42\"},\"output_tokens_details\":{\"reasoning_tokens\":\"42\"}}",
+        "{\"input_tokens_details\":{\"cached_tokens\":1.5},\"output_tokens_details\":{\"reasoning_tokens\":1.5}}",
+        "{\"input_tokens_details\":{\"cached_tokens\":true},\"output_tokens_details\":{\"reasoning_tokens\":true}}",
+        "{\"input_tokens_details\":{\"cached_tokens\":9223372036854775808},\"output_tokens_details\":{\"reasoning_tokens\":9223372036854775808}}"
+      })
+  void unknownDetailedUsageDoesNotBecomeZeroOrDiscardTotalUsage(String details) throws Exception {
+    var mapper = new ObjectMapper();
+    var usage = (ObjectNode) mapper.readTree(details);
+    usage.put("input_tokens", 120).put("output_tokens", 40);
+    String response = mapper.createObjectNode().set("usage", usage).toString();
+    server.enqueue(new MockResponse().setBody(response));
+
+    assertThat(PortfolioAnalysisCall.execute(request(), "initial", "test-model"))
+        .isEqualTo(response);
+
+    assertThat(appender.list).hasSize(1);
+    assertThat(fields(appender.list.getFirst()))
+        .containsEntry("inputTokens", 120L)
+        .containsEntry("outputTokens", 40L)
+        .doesNotContainKeys("cachedInputTokens", "reasoningTokens");
+  }
+
+  @Test
+  void detailedUsageFieldsAreReadIndependently() {
+    String response =
+        """
+        {"usage":{"input_tokens_details":{"cached_tokens":80},
+         "output_tokens_details":{"reasoning_tokens":-1}}}
+        """;
+    server.enqueue(new MockResponse().setBody(response));
+
+    assertThat(PortfolioAnalysisCall.execute(request(), "initial", "test-model"))
+        .isEqualTo(response);
+
+    assertThat(fields(appender.list.getFirst()))
+        .containsEntry("cachedInputTokens", 80L)
+        .doesNotContainKeys("inputTokens", "outputTokens", "reasoningTokens");
   }
 
   @Test
@@ -111,7 +186,7 @@ class PortfolioAnalysisCallTest {
         .containsEntry("phase", "correction")
         .containsEntry("httpStatus", 429)
         .containsEntry("outcome", "FAILED")
-        .doesNotContainKeys("inputTokens", "outputTokens");
+        .doesNotContainKeys("inputTokens", "outputTokens", "cachedInputTokens", "reasoningTokens");
     assertThat(fields(event).toString() + event.getFormattedMessage())
         .doesNotContain("private-provider-error", "test-api-key");
     assertThat(event.getThrowableProxy()).isNull();
@@ -131,7 +206,7 @@ class PortfolioAnalysisCallTest {
     assertThat(fields(event))
         .containsEntry("outcome", "FAILED")
         .containsEntry("errorType", "ResourceAccessException")
-        .doesNotContainKeys("inputTokens", "outputTokens");
+        .doesNotContainKeys("inputTokens", "outputTokens", "cachedInputTokens", "reasoningTokens");
     assertThat(fields(event).toString()).doesNotContain("private-connection-detail");
   }
 
