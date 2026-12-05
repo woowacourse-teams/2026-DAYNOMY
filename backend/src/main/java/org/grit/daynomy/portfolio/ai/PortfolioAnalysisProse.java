@@ -89,6 +89,44 @@ public final class PortfolioAnalysisProse {
     return String.join("\n\n", paragraphs);
   }
 
+  /** 원문 검증이 끝난 분석에만 사용한다. 원문 인용과 판단은 바꾸지 않고 표시 문장만 정리한다. */
+  static PortfolioAnalysisResult.AssetImpactResult formatVerified(
+      PortfolioAnalysisResult.AssetImpactResult verified) {
+    if (verified.direction() == null
+        || verified.impactLevel() == null
+        || verified.sources().isEmpty()) {
+      throw new IllegalArgumentException("근거가 확인된 분석만 문체를 보완할 수 있습니다.");
+    }
+    String judgment =
+        switch (verified.direction()) {
+          case POSITIVE -> "확인된 사건은 이 종목의 사업에 긍정적인 영향을 줄 수 있어요.";
+          case NEGATIVE -> "확인된 사건은 이 종목의 사업에 부정적인 영향을 줄 수 있어요.";
+          case NEUTRAL -> "확인된 사건이 이 종목의 사업에 미치는 영향은 어느 한쪽으로 뚜렷하지 않아요.";
+        };
+    String reason = normalizeOr(verified.reason(), judgment);
+    return new PortfolioAnalysisResult.AssetImpactResult(
+        verified.assetName(),
+        verified.direction(),
+        verified.impactLevel(),
+        normalizeOr(verified.issueSummary(), reason),
+        normalizeOr(verified.expectedReaction(), "뉴스의 사업 영향과 실제 주가 움직임은 구분해서 봐야 해요."),
+        normalizeOr(verified.outlook(), "관련 사건의 후속 발표와 실제 사업 영향을 확인해 주세요."),
+        reason,
+        verified.evidenceSentence(),
+        verified.sources(),
+        verified.sortOrder(),
+        verified.riskSearchStatus(),
+        verified.noNewNews());
+  }
+
+  private static String normalizeOr(String text, String fallback) {
+    try {
+      return normalize(text);
+    } catch (IllegalArgumentException invalidStyle) {
+      return fallback;
+    }
+  }
+
   private static boolean containsEnglishProse(String sentence) {
     var phrases =
         java.util.regex.Pattern.compile("[A-Za-z]+(?:[ \t]+[A-Za-z]+){4,}").matcher(sentence);

@@ -1,6 +1,6 @@
 # 과거 거래 등록 V1/V2 부하테스트 (#496)
 
-기존 k6 workflow처럼 **계정 파일 준비 → Actions에서 script·params 입력 → k6 실행 → Grafana·결과 확인** 순서다.
+**계정 파일 준비 → Actions에서 시나리오·부하 수준 선택 → k6 실행 → Grafana·결과 확인** 순서다.
 Actions는 DB 복원이나 토큰 발급을 하지 않는다. `run-loadtest.py`, 설정 JSON, `ACTION` 입력은 제거했다.
 **Run workflow를 누르면 실제 dev API에 요청한다.** 계획만 확인하는 Actions 모드는 없다.
 
@@ -13,7 +13,7 @@ Actions는 DB 복원이나 토큰 발급을 하지 않는다. `run-loadtest.py`,
 | `support/prepare.js` | params 해석·53명 계정·토큰 검증 |
 | `support/report.js` | 전체·그룹별·계정별 지표와 결과 JSON |
 | `support/stress-verification.js` | 스트레스 모드의 실행 전 상태 보관·실행 후 거래 이력과 수량 검증 |
-| `params/stress-v2-*rps.json` | Actions에 붙여 넣는 10·20·50·100·200 RPS 입력값 |
+| `params/stress-v2-*rps.json` | 10·20·50·100·200 RPS 저장 프리셋과 회귀 검증 자료 |
 | `sql/seed-portfolios.sql` | 초기 데이터 직접 적재 |
 | `tests/transactions.test.mjs` | 통신 없는 k6 시나리오 회귀 검증 |
 
@@ -155,30 +155,17 @@ GitHub `Settings → Environments → development → Environment secrets`에서
 
 ## Actions 입력
 
-기존 **k6 development smoke test** workflow를 사용한다. 현재 development 환경은 `dev` 브랜치만 허용하므로,
-변경을 dev에 반영한 뒤 실행한다. workflow 실행 브랜치와 실제 API 배포 버전은 별개이며 V1/V2 배포 SHA를 확인해 기록한다.
+**k6 포트폴리오 과거 거래 부하 테스트** workflow를 사용한다. 새 수동 workflow를 `dev` 브랜치에 반영한 뒤 Actions에서 `dev`를 선택해 실행한다. workflow 실행 브랜치와 실제 API 배포 버전은 별개이며 V1/V2 배포 SHA를 확인해 기록한다.
 
-script에는 둘 중 하나만 넣는다.
+- `scenario`: `portfolio-transactions-v1` 또는 `portfolio-transactions-v2`
+- `profile`: 빠른 확인 또는 10·20·50·100·200 RPS
+- `custom_rps`: 목록에 없는 1~200 RPS. `0`이면 profile 사용
+- `reference_date`: SQL과 원본을 보관한 기준일
+- `trade_months_ago`: 1개월 또는 6개월
+- `confirm_write`: 반드시 체크
+- `run_label`: 선택 입력. 영문·숫자·`_`·`-`만 허용
 
-```text
-backend/loadtest/transactions-v1.js
-backend/loadtest/transactions-v2.js
-```
-
-첫 요청률 예시:
-
-```json
-{
-  "REFERENCE_DATE": "2026-10-16",
-  "TRADE_MONTHS_AGO": 1,
-  "RPS": 0.1,
-  "DURATION": "2m",
-  "VUS": 50,
-  "RUN": "explore-01"
-}
-```
-
-| params | 의미 / 기본값 |
+| 내부 실행값 | 의미 / 기본값 |
 | --- | --- |
 | `REFERENCE_DATE` | 필수. SQL과 원본을 보관한 기준일 |
 | `TRADE_MONTHS_AGO` | 기준일로부터 과거 개월 수. 기본 1, 추가 비교는 6 |
@@ -203,10 +190,12 @@ script는 기존 `backend/loadtest/transactions-v2.js`를 그대로 사용한다
 계정별 요청이 순차 완료된다고 가정하는 일반 모드와 다른 부하이며, 결과에는 `workload=stress_hot_accounts`를 표시한다.
 이 시험은 50개 포트폴리오에 거래가 집중되는 조건이다. 결과를 서로 다른 수천 명의 처리량으로 해석하지 않는다.
 
-Actions의 params에는 아래 파일 내용을 하나씩 복사한다. 모두 워밍업 2분·본 측정 2분·500 VU·요청 제한 10초·p95 목표 3초다.
+Actions에서 아래 요청률을 profile로 하나씩 선택한다. 모두 워밍업 2분·본 측정 2분·500 VU·요청 제한 10초·p95 목표 3초다.
 500 VU는 실행 슬롯 수이며 계정 수는 50명으로 유지한다.
 
-| 순서 | params 파일 | 요청률 | 본 측정 예정 거래 |
+아래 params 파일은 저장 프리셋과 회귀 검증용이며 Actions에 붙여 넣지 않는다.
+
+| 순서 | 저장 프리셋 | 요청률 | 본 측정 예정 거래 |
 | --- | --- | ---: | ---: |
 | 1 | `params/stress-v2-10rps.json` | 10 RPS | 1,200건 |
 | 2 | `params/stress-v2-20rps.json` | 20 RPS | 2,400건 |

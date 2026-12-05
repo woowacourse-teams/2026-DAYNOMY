@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
 
 class SharedSessionMigrationTest extends SharedDatabaseTest {
   @Test
-  void upgradesProductionV90WithOnlySevenAdditionalTablesAndPreservesHistory() throws Exception {
+  void upgradesProductionV90WithExpectedAdditionalTablesAndPreservesHistory() throws Exception {
     String schema = "production_upgrade_" + UUID.randomUUID().toString().replace("-", "");
     var configuration =
         Flyway.configure()
@@ -41,6 +41,7 @@ class SharedSessionMigrationTest extends SharedDatabaseTest {
       }
       configuration.target("latest").load().migrate();
       configuration.load().validate();
+      assertThat(configuration.load().migrate().migrationsExecuted).isZero();
       var newTables = new java.util.TreeMap<String, Long>();
       try (var rows =
           sql.executeQuery(
@@ -59,7 +60,15 @@ class SharedSessionMigrationTest extends SharedDatabaseTest {
               "portfolio_transaction_requests",
               "spring_session",
               "spring_session_attributes",
-              "guest_portfolio_analysis_trials");
+              "guest_portfolio_analysis_trials",
+              "portfolio_news_collection_runs",
+              "portfolio_news_sources",
+              "portfolio_news_event_extractions",
+              "portfolio_news_events",
+              "portfolio_news_event_evidence",
+              "portfolio_asset_aliases",
+              "portfolio_event_asset_matches",
+              "portfolio_news_event_companies");
       try (var rows =
           sql.executeQuery(
               "SELECT version, checksum FROM flyway_schema_history WHERE version::integer <= 90")) {
