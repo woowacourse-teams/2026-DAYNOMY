@@ -91,6 +91,34 @@ class PortfolioTransactionV2AcceptanceTest extends SharedDatabaseTest {
         .isGreaterThan(points(second).get(11).evaluation());
   }
 
+  @ParameterizedTest
+  @EnumSource(PortfolioTransactionType.class)
+  void todayTradesMatchV1AcrossMultipleAssetsWithoutChangingPastSnapshots(
+      PortfolioTransactionType type) {
+    Member v1 = member();
+    Member v2 = member();
+    Asset traded = asset();
+    Asset sold = asset();
+    priceRange(traded);
+    priceRange(sold);
+    Portfolio first = seed(v1, traded, sold);
+    Portfolio second = seed(v2, traded, sold);
+    var before = points(second);
+    var body = transaction(traded, type, LocalDate.now(ZoneId.of("Asia/Seoul")), 2);
+
+    Map<String, Object> firstResponse =
+        client(v1).body(body).post(V1).then().statusCode(201).extract().jsonPath().getMap("");
+    Map<String, Object> secondResponse =
+        client(v2).body(body).post(V2).then().statusCode(201).extract().jsonPath().getMap("");
+
+    assertThat(secondResponse.get("holding")).isEqualTo(firstResponse.get("holding"));
+    assertThat(secondResponse.get("totalRealizedProfitLoss"))
+        .isEqualTo(firstResponse.get("totalRealizedProfitLoss"));
+    assertThat(points(second)).containsExactlyElementsOf(before);
+    assertThat(points(first)).containsExactlyElementsOf(before);
+    assertThat(histories.findOrderedWithAssetsByPortfolioId(second.getId())).hasSize(4);
+  }
+
   @Test
   void requiresAuthenticationAndCsrf() {
     Asset asset = asset();
