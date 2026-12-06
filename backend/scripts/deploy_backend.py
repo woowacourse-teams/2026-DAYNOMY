@@ -518,7 +518,17 @@ def retire_pending():
         elif not record.get('drain_confirmed') and not record.get('inactive_candidate'):
             record['phase'] = 'unexpected_exit'
             save_retirement(record)
-            raise RuntimeError('Retiring JVM exited before work completion was observed')
+            # An exited JVM cannot finish draining. Keep the failure evidence, but
+            # do not permanently block reuse after its process and requests are gone.
+            if record['pid'] != '0' and identity(record['pid']) == record['start']:
+                return False
+            probe(active)
+            proxy_probe(active)
+            if not wait_workers(record['workers'], timeout=0):
+                return False
+            atomic(STATE / 'last-failed-retirement.json', json.dumps({
+                **record, 'outcome': 'unexpected_exit',
+                'timestamp_ms': time.time_ns() // 1000000}, indent=2))
     else:
         if pid != record['pid'] or identity(pid) != record['start']:
             raise RuntimeError('Retiring JVM identity changed; refusing to stop it')
@@ -566,9 +576,10 @@ def retire_pending():
             return False
     candidate_override(slot, False)
     candidate_override(active, False)
-    failed = bool(record.get('failed_active_exit'))
+    unexpected_exit = record.get('phase') == 'unexpected_exit'
+    failed = bool(record.get('failed_active_exit')) or unexpected_exit
     atomic(STATE / 'last-retirement.json', json.dumps({
-        **record, 'outcome': 'failed_active_exited' if failed else 'drained',
+        **record, 'outcome': 'unexpected_exit' if unexpected_exit else 'failed_active_exited' if failed else 'drained',
         'timestamp_ms': time.time_ns() // 1000000}, indent=2))
     path.unlink()
     score(active, -500)
