@@ -2,6 +2,13 @@ import importlib.util
 import contextlib
 import io
 import json
+import os
+import subprocess
+import sys
+import time
+import signal
+import fcntl
+import textwrap
 import tempfile
 import unittest
 import zipfile
@@ -140,6 +147,255 @@ class DeploymentTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'Schema migrations differ'):
             deploy.deploy(artifact, 'e' * 40)
         self.assertFalse(self.calls)
+
+    def added_migration(self, name='V204__new_table.sql'):
+        with zipfile.ZipFile(self.artifact, 'a') as archive:
+            archive.writestr('BOOT-INF/classes/db/migration/' + name, 'create table example(id bigint);')
+            archive.writestr('BOOT-INF/classes/org/grit/daynomy/deployment/DeploymentMigration.class', b'fixture')
+        return self.artifact
+
+    def test_new_sql_requires_explicit_review(self):
+        with self.assertRaisesRegex(RuntimeError, 'explicitly approve'):
+            deploy.deploy(self.added_migration(), 'a' * 40)
+        self.assertFalse(self.calls)
+
+    def test_review_does_not_allow_mutation_of_existing_history(self):
+        for previous in ({'old.sql': 'deleted'}, {next(iter(deploy.migrations(self.old))): 'changed'}):
+            with self.subTest(previous=previous), patch.object(deploy, 'migrations', side_effect=[previous, deploy.migrations(self.artifact)]):
+                with self.assertRaisesRegex(RuntimeError, 'must not change or disappear'):
+                    deploy.deploy(self.artifact, 'a' * 40, True)
+        self.assertFalse(self.calls)
+
+    def test_reviewed_addition_runs_before_candidate_start_without_version_allowlist(self):
+        self.added_migration('V9876__future_change.sql')
+        def migrate(release, old):
+            self.assertTrue(release.is_file())
+            self.assertEqual(old, 'blue')
+            self.assertEqual(self.route.read_text(), deploy.route('blue'))
+            self.assertNotIn(('systemctl', 'start', 'daynomy-green'), self.calls)
+        with patch.object(deploy, 'migrate_release', side_effect=migrate) as runner:
+            deploy.deploy(self.artifact, 'a' * 40, True)
+            runner.assert_called_once()
+        self.assertEqual((self.state / 'active-slot').read_text(), 'green\n')
+
+    def test_migration_or_old_health_failure_does_not_start_candidate_or_change_traffic(self):
+        self.added_migration()
+        for reason in ('migration failed', 'old app unhealthy'):
+            with self.subTest(reason=reason), patch.object(deploy, 'migrate_release', side_effect=RuntimeError(reason)):
+                with self.assertRaisesRegex(RuntimeError, reason):
+                    deploy.deploy(self.artifact, 'a' * 40, True)
+                self.assertEqual(self.route.read_text(), deploy.route('blue'))
+                self.assertEqual((self.state / 'active-slot').read_text(), 'blue\n')
+                self.assertNotIn(('systemctl', 'start', 'daynomy-green'), self.calls)
+                self.assertNotIn(('systemctl', 'stop', 'daynomy'), self.calls)
+                self.assertFalse((self.state / 'retirement.json').exists())
+
+    def test_unchanged_sql_does_not_run_migration_even_with_approval(self):
+        with patch.object(deploy, 'migrate_release') as runner:
+            deploy.deploy(self.artifact, 'a' * 40, True)
+            runner.assert_not_called()
+
+    def test_repeatable_addition_is_not_implicitly_approved(self):
+        with self.assertRaisesRegex(RuntimeError, 'versioned SQL'):
+            deploy.deploy(self.added_migration('R__replace_view.sql'), 'a' * 40, True)
+        self.assertFalse(self.calls)
+
+    def test_new_sql_configuration_is_allowed_only_with_its_new_script(self):
+        self.added_migration()
+        with zipfile.ZipFile(self.artifact, 'a') as archive:
+            archive.writestr('BOOT-INF/classes/db/migration/V204__new_table.sql.conf', 'executeInTransaction=false')
+        self.assertEqual(len(deploy.migration_additions(self.old, self.artifact, True)), 2)
+        with zipfile.ZipFile(self.artifact, 'a') as archive:
+            archive.writestr('BOOT-INF/classes/db/migration/V1__schema.sql.conf', 'executeInTransaction=false')
+        with self.assertRaisesRegex(RuntimeError, 'versioned SQL'):
+            deploy.migration_additions(self.old, self.artifact, True)
+
+    def test_existing_sql_configuration_cannot_disappear(self):
+        with zipfile.ZipFile(self.old, 'a') as archive:
+            archive.writestr('BOOT-INF/classes/db/migration/V1__schema.sql.conf', 'executeInTransaction=false')
+        with self.assertRaisesRegex(RuntimeError, 'must not change or disappear'):
+            deploy.migration_additions(self.old, self.artifact, True)
+
+    def test_missing_standalone_entry_point_blocks_migration_before_start(self):
+        with zipfile.ZipFile(self.artifact, 'a') as archive:
+            archive.writestr('BOOT-INF/classes/db/migration/V204__new_table.sql', 'select 1;')
+        with self.assertRaisesRegex(RuntimeError, 'entry point'):
+            deploy.deploy(self.artifact, 'a' * 40, True)
+        self.assertFalse(self.calls)
+
+    def test_dev_workflow_automatically_applies_migrations_and_propagates_failure(self):
+        workflow = (Path(__file__).resolve().parents[2] / '.github/workflows/backend-dev-cd.yml').read_text()
+        self.assertNotIn('approve_compatible_migrations:', workflow)
+        step = workflow.split('      - name: Deploy and verify\n', 1)[1]
+        script = textwrap.dedent(step.split('        run: |\n', 1)[1].split('          rollback() {', 1)[0])
+        script = script.replace('APP_DIR="/home/ec2-user/backend"', 'APP_DIR="$TEST_APP_DIR"')
+        (self.app / 'deployment-dev').mkdir()
+        env = dict(os.environ, TEST_APP_DIR=str(self.app), RUNNER_TEMP=str(self.app),
+                   APP_VERSION='a' * 40, BOOTSTRAP_BLUEGREEN='false')
+        # Run the actual workflow shell, replacing only privileged execution.
+        # A failed controller must stop this step before its successful exit.
+        for event in ('push', 'workflow_dispatch'):
+            for code in (0, 42):
+                with self.subTest(event=event, code=code):
+                    env['GITHUB_EVENT_NAME'] = event
+                    stub = 'sudo() { printf "%s\\n" "$@"; return ' + str(code) + '; }\n'
+                    result = subprocess.run(['bash', '-c', stub + script], env=env,
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    self.assertIn('--approve-compatible-migrations', result.stdout)
+                    self.assertIn('--environment\ndevelopment', result.stdout)
+                    self.assertIn('daynomy-' + 'a' * 40 + '.jar', result.stdout)
+
+    def test_migration_runner_uses_active_environment_and_isolates_process(self):
+        process_dir = self.app / 'proc' / '101'
+        process_dir.mkdir(parents=True)
+        (process_dir / 'environ').write_bytes(b'DB_PASSWORD=secret\0SPRING_PROFILES_ACTIVE=dev\0JAVA_TOOL_OPTIONS=-Xmx8g\0')
+        (process_dir / 'exe').symlink_to('/bin/sh')
+        def command(*args):
+            return 'ec2-user' if 'User' in args else '101'
+        previous_handler = signal.getsignal(signal.SIGTERM)
+        with patch.object(deploy, 'PROC_ROOT', self.app / 'proc'), patch.object(deploy, 'command', side_effect=command), patch.object(deploy.subprocess, 'Popen') as launch:
+            launch.return_value.wait.return_value = 0
+            deploy.migrate_release(self.artifact, 'blue')
+            args, kwargs = launch.call_args
+            self.assertNotIn('secret', str(args))
+            self.assertEqual(kwargs['env']['DB_PASSWORD'], 'secret')
+            self.assertNotIn('JAVA_TOOL_OPTIONS', kwargs['env'])
+            self.assertEqual(kwargs['user'], 'ec2-user')
+            self.assertTrue(kwargs['start_new_session'])
+            deploy.probe.assert_called_with('blue')
+            self.assertEqual(signal.getsignal(signal.SIGTERM), previous_handler)
+            launch.return_value.wait.return_value = 1
+            deploy.probe.reset_mock()
+            with self.assertRaisesRegex(RuntimeError, 'Database migration failed'):
+                deploy.migrate_release(self.artifact, 'blue')
+            deploy.probe.assert_not_called()
+            self.assertEqual(signal.getsignal(signal.SIGTERM), previous_handler)
+            launch.return_value.wait.side_effect = [deploy.subprocess.TimeoutExpired('java', 300), 0]
+            launch.return_value.pid = 999
+            with patch.object(deploy.os, 'killpg') as kill:
+                with self.assertRaises(deploy.subprocess.TimeoutExpired):
+                    deploy.migrate_release(self.artifact, 'blue')
+                kill.assert_called_once_with(999, deploy.signal.SIGTERM)
+            self.assertEqual(signal.getsignal(signal.SIGTERM), previous_handler)
+            launch.return_value.wait.side_effect = [
+                deploy.subprocess.TimeoutExpired('java', 300),
+                deploy.subprocess.TimeoutExpired('java', 10), 0]
+            with patch.object(deploy.os, 'killpg') as kill:
+                with self.assertRaises(deploy.subprocess.TimeoutExpired):
+                    deploy.migrate_release(self.artifact, 'blue')
+                self.assertEqual([args.args[1] for args in kill.call_args_list],
+                                 [signal.SIGTERM, signal.SIGKILL])
+            self.assertEqual(signal.getsignal(signal.SIGTERM), previous_handler)
+            launch.return_value.wait.side_effect = [deploy.subprocess.TimeoutExpired('java', 300), 0]
+            with patch.object(deploy.os, 'killpg', side_effect=ProcessLookupError):
+                with self.assertRaises(deploy.subprocess.TimeoutExpired):
+                    deploy.migrate_release(self.artifact, 'blue')
+            self.assertEqual(signal.getsignal(signal.SIGTERM), previous_handler)
+            launch.side_effect = OSError('Cannot launch migration')
+            with patch.object(deploy.os, 'killpg') as kill:
+                with self.assertRaisesRegex(OSError, 'Cannot launch'):
+                    deploy.migrate_release(self.artifact, 'blue')
+                kill.assert_not_called()
+            self.assertEqual(signal.getsignal(signal.SIGTERM), previous_handler)
+
+    def test_sigterm_reaps_migration_group_before_unlock_even_during_spawn(self):
+        child_code = r"""
+import os, signal, subprocess, sys, time
+from pathlib import Path
+root = Path(sys.argv[1])
+grandchild_code = "import signal,time,sys; from pathlib import Path; signal.signal(signal.SIGTERM, lambda *a: sys.exit(0)); Path(sys.argv[1]).touch(); time.sleep(60)"
+grandchild = subprocess.Popen([sys.executable, '-c', grandchild_code, str(root / 'grandchild-ready')])
+(root / 'grandchild-pid').write_text(str(grandchild.pid))
+def stop(*args):
+    (root / 'terminating').touch()
+    while not (root / 'allow-exit').exists():
+        time.sleep(0.01)
+    grandchild.wait(timeout=3)
+    sys.exit(0)
+signal.signal(signal.SIGTERM, stop)
+while not (root / 'grandchild-ready').exists():
+    time.sleep(0.01)
+(root / 'ready').touch()
+time.sleep(60)
+"""
+        controller_code = r"""
+import importlib.util, fcntl, os, signal, subprocess, sys, time
+from pathlib import Path
+from unittest.mock import patch
+root, source, race = Path(sys.argv[1]), sys.argv[2], sys.argv[3] == 'True'
+spec = importlib.util.spec_from_file_location('controller', source)
+deploy = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(deploy)
+proc = root / 'proc' / '101'
+proc.mkdir(parents=True)
+(proc / 'environ').write_bytes(b'')
+(proc / 'exe').symlink_to(sys.executable)
+deploy.APP, deploy.PROC_ROOT = root, root / 'proc'
+deploy.command = lambda *args: 'ec2-user' if 'User' in args else '101'
+deploy.probe = lambda old: (root / 'probed').touch()
+real_popen = subprocess.Popen
+previous = signal.getsignal(signal.SIGTERM)
+def launch(*args, **kwargs):
+    child = real_popen([sys.executable, str(root / 'child.py'), str(root)], start_new_session=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    (root / 'child-pid').write_text(str(child.pid))
+    if race:
+        deadline = time.monotonic() + 10
+        while not (root / 'ready').exists():
+            if time.monotonic() > deadline: raise RuntimeError('Child readiness timed out')
+            time.sleep(0.01)
+        os.kill(os.getpid(), signal.SIGTERM)
+    return child
+with (root / 'deploy.lock').open('w') as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    try:
+        with patch.object(deploy.subprocess, 'Popen', side_effect=launch):
+            deploy.migrate_release(root / 'fixture.jar', 'blue')
+    finally:
+        (root / 'restored').write_text(str(signal.getsignal(signal.SIGTERM) == previous))
+"""
+        def wait_for(path):
+            deadline = time.monotonic() + 10
+            while not path.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertTrue(path.exists(), str(path))
+
+        for race in (False, True):
+            with self.subTest(signal_during_spawn=race), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                (root / 'child.py').write_text(child_code)
+                controller = subprocess.Popen([sys.executable, '-c', controller_code, str(root),
+                                               str(Path(deploy.__file__).resolve()), str(race)],
+                                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                try:
+                    wait_for(root / 'ready')
+                    if not race:
+                        controller.send_signal(signal.SIGTERM)
+                    wait_for(root / 'terminating')
+                    with (root / 'deploy.lock').open('r') as lock:
+                        with self.assertRaises(BlockingIOError):
+                            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        controller.send_signal(signal.SIGTERM)
+                        time.sleep(0.05)
+                        self.assertIsNone(controller.poll())
+                        (root / 'allow-exit').touch()
+                        stdout, stderr = controller.communicate(timeout=10)
+                        self.assertEqual(controller.returncode, 128 + signal.SIGTERM, stdout + stderr)
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    self.assertEqual((root / 'restored').read_text(), 'True')
+                    self.assertFalse((root / 'probed').exists())
+                    for name in ('child-pid', 'grandchild-pid'):
+                        with self.assertRaises(ProcessLookupError):
+                            os.kill(int((root / name).read_text()), 0)
+                finally:
+                    (root / 'allow-exit').touch()
+                    if controller.poll() is None:
+                        controller.kill()
+                    if (root / 'child-pid').exists():
+                        with contextlib.suppress(ProcessLookupError):
+                            os.killpg(int((root / 'child-pid').read_text()), signal.SIGKILL)
+                    controller.communicate(timeout=10)
 
     def test_running_batch_does_not_block_http_and_is_retired_only_after_completion(self):
         active={'blue':1,'green':0}

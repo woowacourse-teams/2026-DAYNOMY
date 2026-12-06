@@ -1,15 +1,99 @@
 package org.grit.daynomy.deployment;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.DriverManager;
 import java.util.Map;
 import java.util.UUID;
 import org.flywaydb.core.Flyway;
 import org.grit.daynomy.support.SharedDatabaseTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class SharedSessionMigrationTest extends SharedDatabaseTest {
+  @Test
+  void standaloneMigrationPreservesOldDatabaseAndCanBeRetried(@TempDir Path oldSql)
+      throws Exception {
+    String schema = "compatible_upgrade_" + UUID.randomUUID().toString().replace("-", "");
+    try (var paths = Files.list(Path.of("src/main/resources/db/migration"))) {
+      for (var file : paths.toList()) {
+        var name = file.getFileName().toString();
+        if (name.matches("V[0-9]+__.*\\.sql(\\.conf)?")
+            && Integer.parseInt(name.substring(1, name.indexOf("__"))) <= 99) {
+          Files.copy(file, oldSql.resolve(file.getFileName()));
+        }
+      }
+    }
+    var old =
+        Flyway.configure()
+            .configuration(Map.of("flyway.postgresql.transactional.lock", "false"))
+            .dataSource(POSTGRESQL.getJdbcUrl(), POSTGRESQL.getUsername(), POSTGRESQL.getPassword())
+            .schemas(schema)
+            .defaultSchema(schema)
+            .locations("filesystem:" + oldSql)
+            .load();
+    String[] args = {
+      "--spring.datasource.url=" + POSTGRESQL.getJdbcUrl(),
+      "--spring.datasource.username=" + POSTGRESQL.getUsername(),
+      "--spring.datasource.password=" + POSTGRESQL.getPassword(),
+      "--spring.flyway.schemas=" + schema,
+      "--spring.flyway.default-schema=" + schema,
+      "--spring.config.import=",
+      "--spring.datasource.driver-class-name=org.postgresql.Driver",
+      "--spring.profiles.active=test"
+    };
+    try (var connection =
+            DriverManager.getConnection(
+                POSTGRESQL.getJdbcUrl(), POSTGRESQL.getUsername(), POSTGRESQL.getPassword());
+        var sql = connection.createStatement()) {
+      old.migrate();
+      connection.setSchema(schema);
+      sql.executeUpdate(
+          "INSERT INTO assets(name, category, asset_code, created_at, updated_at) VALUES ('Compatibility fixture', 'STOCK', 'COMPAT', now(), now())");
+      var history = new java.util.TreeMap<String, Integer>();
+      try (var rows =
+          sql.executeQuery(
+              "SELECT version, checksum FROM flyway_schema_history WHERE version IS NOT NULL")) {
+        while (rows.next()) history.put(rows.getString(1), rows.getInt(2));
+      }
+      DeploymentMigration.main(args);
+      DeploymentMigration.main(args);
+      old.validate();
+      assertThat(old.migrate().migrationsExecuted).isZero();
+      try (var rows =
+          sql.executeQuery(
+              "SELECT version, checksum FROM flyway_schema_history WHERE version::integer <= 99")) {
+        var after = new java.util.TreeMap<String, Integer>();
+        while (rows.next()) after.put(rows.getString(1), rows.getInt(2));
+        assertThat(after).isEqualTo(history);
+      }
+      assertThat(
+              sql.executeUpdate(
+                  "UPDATE assets SET name='Still writable' WHERE asset_code='COMPAT'"))
+          .isEqualTo(1);
+      try (var rows = sql.executeQuery("SELECT name FROM assets WHERE asset_code='COMPAT'")) {
+        assertThat(rows.next()).isTrue();
+        assertThat(rows.getString(1)).isEqualTo("Still writable");
+      }
+      try (var rows = sql.executeQuery("SELECT count(*) FROM portfolio_news_events")) {
+        assertThat(rows.next()).isTrue();
+        assertThat(rows.getLong(1)).isZero();
+      }
+      sql.executeUpdate("UPDATE flyway_schema_history SET checksum=0 WHERE version='100'");
+      assertThatThrownBy(() -> DeploymentMigration.main(args)).isInstanceOf(Exception.class);
+    } finally {
+      try (var connection =
+              DriverManager.getConnection(
+                  POSTGRESQL.getJdbcUrl(), POSTGRESQL.getUsername(), POSTGRESQL.getPassword());
+          var sql = connection.createStatement()) {
+        sql.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+      }
+    }
+  }
+
   @Test
   void upgradesProductionV90WithExpectedAdditionalTablesAndPreservesHistory() throws Exception {
     String schema = "production_upgrade_" + UUID.randomUUID().toString().replace("-", "");

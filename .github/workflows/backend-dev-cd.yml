@@ -131,6 +131,9 @@ jobs:
       - name: Grant execute permission
         run: chmod +x gradlew
 
+      - name: Test deployment controller
+        run: python3 -B -m unittest discover -s scripts -p 'test_*.py'
+
       - name: Run formatting check
         run: ./gradlew spotlessCheck
 
@@ -262,10 +265,12 @@ jobs:
           fi
 
           # Bootstrap is an explicit one-time operation. Before it, retain restart deployment.
+          # PR review and merge approve compatible additions for this release.
           if [ -d "${APP_DIR}/deployment-dev" ]; then
             sudo -n python3 -B backend/scripts/deploy_backend.py \
               --environment development \
-              --artifact "$ARTIFACT" --version "$APP_VERSION"
+              --artifact "$ARTIFACT" --version "$APP_VERSION" \
+              --approve-compatible-migrations
             exit 0
           fi
 
