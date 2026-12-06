@@ -4,6 +4,10 @@ import io
 import json
 import os
 import subprocess
+import sys
+import time
+import signal
+import fcntl
 import textwrap
 import tempfile
 import unittest
@@ -249,6 +253,7 @@ class DeploymentTest(unittest.TestCase):
         (process_dir / 'exe').symlink_to('/bin/sh')
         def command(*args):
             return 'ec2-user' if 'User' in args else '101'
+        previous_handler = signal.getsignal(signal.SIGTERM)
         with patch.object(deploy, 'PROC_ROOT', self.app / 'proc'), patch.object(deploy, 'command', side_effect=command), patch.object(deploy.subprocess, 'Popen') as launch:
             launch.return_value.wait.return_value = 0
             deploy.migrate_release(self.artifact, 'blue')
@@ -259,17 +264,138 @@ class DeploymentTest(unittest.TestCase):
             self.assertEqual(kwargs['user'], 'ec2-user')
             self.assertTrue(kwargs['start_new_session'])
             deploy.probe.assert_called_with('blue')
+            self.assertEqual(signal.getsignal(signal.SIGTERM), previous_handler)
             launch.return_value.wait.return_value = 1
             deploy.probe.reset_mock()
             with self.assertRaisesRegex(RuntimeError, 'Database migration failed'):
                 deploy.migrate_release(self.artifact, 'blue')
             deploy.probe.assert_not_called()
+            self.assertEqual(signal.getsignal(signal.SIGTERM), previous_handler)
             launch.return_value.wait.side_effect = [deploy.subprocess.TimeoutExpired('java', 300), 0]
             launch.return_value.pid = 999
             with patch.object(deploy.os, 'killpg') as kill:
                 with self.assertRaises(deploy.subprocess.TimeoutExpired):
                     deploy.migrate_release(self.artifact, 'blue')
                 kill.assert_called_once_with(999, deploy.signal.SIGTERM)
+            self.assertEqual(signal.getsignal(signal.SIGTERM), previous_handler)
+            launch.return_value.wait.side_effect = [
+                deploy.subprocess.TimeoutExpired('java', 300),
+                deploy.subprocess.TimeoutExpired('java', 10), 0]
+            with patch.object(deploy.os, 'killpg') as kill:
+                with self.assertRaises(deploy.subprocess.TimeoutExpired):
+                    deploy.migrate_release(self.artifact, 'blue')
+                self.assertEqual([args.args[1] for args in kill.call_args_list],
+                                 [signal.SIGTERM, signal.SIGKILL])
+            self.assertEqual(signal.getsignal(signal.SIGTERM), previous_handler)
+            launch.return_value.wait.side_effect = [deploy.subprocess.TimeoutExpired('java', 300), 0]
+            with patch.object(deploy.os, 'killpg', side_effect=ProcessLookupError):
+                with self.assertRaises(deploy.subprocess.TimeoutExpired):
+                    deploy.migrate_release(self.artifact, 'blue')
+            self.assertEqual(signal.getsignal(signal.SIGTERM), previous_handler)
+            launch.side_effect = OSError('Cannot launch migration')
+            with patch.object(deploy.os, 'killpg') as kill:
+                with self.assertRaisesRegex(OSError, 'Cannot launch'):
+                    deploy.migrate_release(self.artifact, 'blue')
+                kill.assert_not_called()
+            self.assertEqual(signal.getsignal(signal.SIGTERM), previous_handler)
+
+    def test_sigterm_reaps_migration_group_before_unlock_even_during_spawn(self):
+        child_code = r"""
+import os, signal, subprocess, sys, time
+from pathlib import Path
+root = Path(sys.argv[1])
+grandchild_code = "import signal,time,sys; from pathlib import Path; signal.signal(signal.SIGTERM, lambda *a: sys.exit(0)); Path(sys.argv[1]).touch(); time.sleep(60)"
+grandchild = subprocess.Popen([sys.executable, '-c', grandchild_code, str(root / 'grandchild-ready')])
+(root / 'grandchild-pid').write_text(str(grandchild.pid))
+def stop(*args):
+    (root / 'terminating').touch()
+    while not (root / 'allow-exit').exists():
+        time.sleep(0.01)
+    grandchild.wait(timeout=3)
+    sys.exit(0)
+signal.signal(signal.SIGTERM, stop)
+while not (root / 'grandchild-ready').exists():
+    time.sleep(0.01)
+(root / 'ready').touch()
+time.sleep(60)
+"""
+        controller_code = r"""
+import importlib.util, fcntl, os, signal, subprocess, sys, time
+from pathlib import Path
+from unittest.mock import patch
+root, source, race = Path(sys.argv[1]), sys.argv[2], sys.argv[3] == 'True'
+spec = importlib.util.spec_from_file_location('controller', source)
+deploy = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(deploy)
+proc = root / 'proc' / '101'
+proc.mkdir(parents=True)
+(proc / 'environ').write_bytes(b'')
+(proc / 'exe').symlink_to(sys.executable)
+deploy.APP, deploy.PROC_ROOT = root, root / 'proc'
+deploy.command = lambda *args: 'ec2-user' if 'User' in args else '101'
+deploy.probe = lambda old: (root / 'probed').touch()
+real_popen = subprocess.Popen
+previous = signal.getsignal(signal.SIGTERM)
+def launch(*args, **kwargs):
+    child = real_popen([sys.executable, str(root / 'child.py'), str(root)], start_new_session=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    (root / 'child-pid').write_text(str(child.pid))
+    if race:
+        deadline = time.monotonic() + 10
+        while not (root / 'ready').exists():
+            if time.monotonic() > deadline: raise RuntimeError('Child readiness timed out')
+            time.sleep(0.01)
+        os.kill(os.getpid(), signal.SIGTERM)
+    return child
+with (root / 'deploy.lock').open('w') as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    try:
+        with patch.object(deploy.subprocess, 'Popen', side_effect=launch):
+            deploy.migrate_release(root / 'fixture.jar', 'blue')
+    finally:
+        (root / 'restored').write_text(str(signal.getsignal(signal.SIGTERM) == previous))
+"""
+        def wait_for(path):
+            deadline = time.monotonic() + 10
+            while not path.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertTrue(path.exists(), str(path))
+
+        for race in (False, True):
+            with self.subTest(signal_during_spawn=race), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                (root / 'child.py').write_text(child_code)
+                controller = subprocess.Popen([sys.executable, '-c', controller_code, str(root),
+                                               str(Path(deploy.__file__).resolve()), str(race)],
+                                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                try:
+                    wait_for(root / 'ready')
+                    if not race:
+                        controller.send_signal(signal.SIGTERM)
+                    wait_for(root / 'terminating')
+                    with (root / 'deploy.lock').open('r') as lock:
+                        with self.assertRaises(BlockingIOError):
+                            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        controller.send_signal(signal.SIGTERM)
+                        time.sleep(0.05)
+                        self.assertIsNone(controller.poll())
+                        (root / 'allow-exit').touch()
+                        stdout, stderr = controller.communicate(timeout=10)
+                        self.assertEqual(controller.returncode, 128 + signal.SIGTERM, stdout + stderr)
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    self.assertEqual((root / 'restored').read_text(), 'True')
+                    self.assertFalse((root / 'probed').exists())
+                    for name in ('child-pid', 'grandchild-pid'):
+                        with self.assertRaises(ProcessLookupError):
+                            os.kill(int((root / name).read_text()), 0)
+                finally:
+                    (root / 'allow-exit').touch()
+                    if controller.poll() is None:
+                        controller.kill()
+                    if (root / 'child-pid').exists():
+                        with contextlib.suppress(ProcessLookupError):
+                            os.killpg(int((root / 'child-pid').read_text()), signal.SIGKILL)
+                    controller.communicate(timeout=10)
 
     def test_running_batch_does_not_block_http_and_is_retired_only_after_completion(self):
         active={'blue':1,'green':0}

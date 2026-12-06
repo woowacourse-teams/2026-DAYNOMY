@@ -310,25 +310,47 @@ def migrate_release(release, old):
     user = command('systemctl', 'show', SLOTS[old][0], '-p', 'User', '--value')
     if user != 'ec2-user':
         raise RuntimeError('Unexpected backend service user')
-    process = subprocess.Popen([
-        java, '-Xmx128m', '-XX:MaxMetaspaceSize=128m',
-        '-XX:+UseSerialGC', '-Dloader.main=org.grit.daynomy.deployment.DeploymentMigration',
-        '-cp', str(release), 'org.springframework.boot.loader.launch.PropertiesLauncher',
-        '--spring.flyway.enabled=true', '--spring.flyway.validate-on-migrate=true',
-        '--spring.flyway.clean-disabled=true', '--spring.flyway.out-of-order=false',
-        '--spring.flyway.target=latest',
-    ], cwd=APP, env=environment, user=user, group=user, extra_groups=[],
-        start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    process = None
+    termination_requested = False
+
+    def terminate_migration(signum, frame):
+        nonlocal termination_requested
+        termination_requested = True
+        # Popen may have created the child but not returned its handle yet.
+        # Defer the exception until the handle is available for cleanup.
+        if process is not None:
+            raise SystemExit(128 + signum)
+
+    previous_handler = signal.signal(signal.SIGTERM, terminate_migration)
     try:
+        process = subprocess.Popen([
+            java, '-Xmx128m', '-XX:MaxMetaspaceSize=128m',
+            '-XX:+UseSerialGC', '-Dloader.main=org.grit.daynomy.deployment.DeploymentMigration',
+            '-cp', str(release), 'org.springframework.boot.loader.launch.PropertiesLauncher',
+            '--spring.flyway.enabled=true', '--spring.flyway.validate-on-migrate=true',
+            '--spring.flyway.clean-disabled=true', '--spring.flyway.out-of-order=false',
+            '--spring.flyway.target=latest',
+        ], cwd=APP, env=environment, user=user, group=user, extra_groups=[],
+            start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if termination_requested:
+            raise SystemExit(128 + signal.SIGTERM)
         result = process.wait(timeout=300)
     except BaseException:
-        os.killpg(process.pid, signal.SIGTERM)
-        try:
-            process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
-            process.wait()
+        # A second termination request must not interrupt child reaping or
+        # release deploy.lock while the migration still runs.
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        if process is not None:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGTERM)
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
         raise
+    finally:
+        signal.signal(signal.SIGTERM, previous_handler)
     if result != 0:
         raise RuntimeError('Database migration failed; traffic was not switched. Inspect Flyway history before retrying')
     probe(old)
