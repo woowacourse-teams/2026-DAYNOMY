@@ -237,6 +237,15 @@ jobs:
           name: backend-dev-${{ github.sha }}
           path: ${{ runner.temp }}/daynomy-backend-dev
 
+      - name: Record development deployment baseline
+        id: deployment-baseline
+        run: |
+          if [ -d /home/ec2-user/backend/deployment-dev ]; then
+            python3 backend/scripts/inspect_backend_development.py \
+              --record-baseline "${RUNNER_TEMP}/daynomy-dev-baseline-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
+            echo "recorded=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Deploy and verify
         env:
           APP_VERSION: ${{ github.sha }}
@@ -324,7 +333,14 @@ jobs:
 
       - name: Verify development instance and API
         if: always()
-        run: python3 backend/scripts/inspect_backend_development.py
+        env:
+          BASELINE_RECORDED: ${{ steps.deployment-baseline.outputs.recorded }}
+        run: |
+          args=()
+          if [ "$BASELINE_RECORDED" = "true" ]; then
+            args+=(--baseline "${RUNNER_TEMP}/daynomy-dev-baseline-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json")
+          fi
+          python3 backend/scripts/inspect_backend_development.py "${args[@]}"
 
   verify-development:
     needs: [prepare-development-workspace]

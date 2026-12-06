@@ -191,6 +191,25 @@ for payload in (amount+' swappiness=200',amount):
     return samples
 
 
+def wait_for_post_migration_memory(old):
+    """Reclaim only management memory once, then allow a bounded settling period."""
+    required = candidate_available_required()
+    for attempt in range(7):
+        probe(old)
+        current = available()
+        print(json.dumps({'post_migration_memory': {
+            'attempt': attempt, 'available_kib': current // 1024,
+            'required_kib': required // 1024}}), flush=True)
+        if current >= required:
+            return
+        if attempt == 0:
+            reclaim_management_memory(lambda: probe(old))
+        if attempt < 6:
+            time.sleep(5)
+    raise RuntimeError(f'Insufficient memory after migration: available={current // 1024} KiB, '
+                       f'required={required // 1024} KiB; traffic was not switched')
+
+
 def probe(slot):
     _, api, management = SLOTS[slot]
     for path in ('health', 'health/readiness'):
@@ -590,8 +609,7 @@ def deploy(artifact, version, approve_migrations=False):
     if added_migrations:
         print(json.dumps({'migration_additions': added_migrations, 'version': version}), flush=True)
         migrate_release(release, old)
-        if available() < candidate_available_required():
-            raise RuntimeError('Insufficient memory after migration; traffic was not switched')
+        wait_for_post_migration_memory(old)
     link = STATE / (new + '.jar')
     temporary = STATE / ('.' + new + '.jar')
     temporary.unlink(missing_ok=True)

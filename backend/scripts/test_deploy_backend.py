@@ -190,6 +190,35 @@ class DeploymentTest(unittest.TestCase):
                 self.assertNotIn(('systemctl', 'stop', 'daynomy'), self.calls)
                 self.assertFalse((self.state / 'retirement.json').exists())
 
+    def test_post_migration_memory_recovers_before_candidate_start(self):
+        self.added_migration()
+        def migrate(*args):
+            deploy.available.side_effect = [727 * 1024**2, 730 * 1024**2, 800 * 1024**2] + [1024**3] * 100
+        with patch.object(deploy, 'migrate_release', side_effect=migrate), patch.object(deploy, 'reclaim_management_memory') as reclaim:
+            deploy.deploy(self.artifact, 'a' * 40, True)
+        reclaim.assert_called_once()
+        self.assertEqual((self.state / 'active-slot').read_text(), 'green\n')
+
+    def test_persistent_post_migration_shortage_preserves_old_slot(self):
+        self.added_migration()
+        def migrate(*args):
+            deploy.available.return_value = 727 * 1024**2
+        with patch.object(deploy, 'migrate_release', side_effect=migrate), patch.object(deploy, 'reclaim_management_memory') as reclaim:
+            with self.assertRaisesRegex(RuntimeError, 'available=744448 KiB, required=753664 KiB'):
+                deploy.deploy(self.artifact, 'a' * 40, True)
+        reclaim.assert_called_once()
+        self.assertEqual(deploy.time.sleep.call_count, 6)
+        self.assertEqual((self.state / 'active-slot').read_text(), 'blue\n')
+        self.assertNotIn(('systemctl', 'start', 'daynomy-green'), self.calls)
+        self.assertNotIn(('systemctl', 'stop', 'daynomy'), self.calls)
+
+    def test_post_migration_wait_aborts_on_old_health_failure(self):
+        deploy.available.return_value = 727 * 1024**2
+        deploy.probe.side_effect = [None, RuntimeError('old app unhealthy')]
+        with patch.object(deploy, 'reclaim_management_memory'), self.assertRaisesRegex(RuntimeError, 'old app unhealthy'):
+            deploy.wait_for_post_migration_memory('blue')
+        self.assertEqual(deploy.time.sleep.call_count, 1)
+
     def test_unchanged_sql_does_not_run_migration_even_with_approval(self):
         with patch.object(deploy, 'migrate_release') as runner:
             deploy.deploy(self.artifact, 'a' * 40, True)
