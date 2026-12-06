@@ -41,6 +41,7 @@ import org.springframework.stereotype.Component;
 @lombok.extern.slf4j.Slf4j
 @Component
 public class PortfolioAnalysisDocumentClient implements AutoCloseable {
+  private static final int MAX_HTML_BYTES = 4 * 1024 * 1024;
   private static final int MAX_BODY_BYTES = 512 * 1024;
   private static final int MAX_PDF_BYTES = 4 * 1024 * 1024;
   private final CloseableHttpClient client;
@@ -188,7 +189,7 @@ public class PortfolioAnalysisDocumentClient implements AutoCloseable {
                         || contentType.getMimeType().equals("application/xhtml+xml")))
                   return new FetchResult(
                       failed(url, "UNSUPPORTED_CONTENT_TYPE", status, started), null);
-                int limit = pdf ? MAX_PDF_BYTES : MAX_BODY_BYTES;
+                int limit = pdf ? MAX_PDF_BYTES : structured ? MAX_BODY_BYTES : MAX_HTML_BYTES;
                 if (entity.getContentLength() > limit)
                   return new FetchResult(failed(url, "BODY_TOO_LARGE", status, started), null);
                 byte[] bytes = entity.getContent().readNBytes(limit + 1);
@@ -209,6 +210,8 @@ public class PortfolioAnalysisDocumentClient implements AutoCloseable {
                 }
                 var charset = contentType.getCharset(StandardCharsets.UTF_8);
                 var document = parse(new String(bytes, charset));
+                if (document.body().getBytes(StandardCharsets.UTF_8).length > MAX_BODY_BYTES)
+                  return new FetchResult(failed(url, "BODY_TOO_LARGE", status, started), null);
                 if (document.body().isBlank())
                   return new FetchResult(
                       failed(url, "EMPTY_BODY", status, started), kiaArticleLocation(uri));

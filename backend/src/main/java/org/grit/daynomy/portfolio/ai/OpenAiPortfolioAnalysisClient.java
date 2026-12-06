@@ -26,6 +26,7 @@ import org.grit.daynomy.market.domain.asset.ImpactDirection;
 import org.grit.daynomy.market.domain.asset.ImpactLevel;
 import org.grit.daynomy.portfolio.domain.PortfolioAnalysisPriceContext;
 import org.grit.daynomy.portfolio.domain.PortfolioAnalysisSourcePolicy;
+import org.grit.daynomy.portfolio.exception.PortfolioErrorCode;
 import org.grit.daynomy.portfolio.service.PortfolioGroundedInputService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -193,9 +194,37 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
     return PortfolioAnalysisBatches.analyze(
         prepared,
         batch -> {
-          if (batch.stream().allMatch(t -> t.context() != null))
-            return requestStored(batch, previousEvidence);
-          return requestAnalysis(batch, previousEvidence);
+          try {
+            if (batch.stream().allMatch(t -> t.context() != null))
+              return requestStored(batch, previousEvidence);
+            return requestAnalysis(batch, previousEvidence);
+          } catch (BusinessException failure) {
+            if (Thread.currentThread().isInterrupted()
+                || !List.of(
+                        PortfolioErrorCode.PORTFOLIO_ANALYSIS_SOURCE_UNAVAILABLE,
+                        PortfolioErrorCode.PORTFOLIO_ANALYSIS_SOURCE_DATE_UNCONFIRMED,
+                        PortfolioErrorCode.PORTFOLIO_ANALYSIS_RISK_SEARCH_FAILED)
+                    .contains(failure.errorCode())) throw failure;
+            // 확인 실패는 '새 소식 없음'이나 '반대 근거 없음'이 아니다. 다른 종목의 결과는 보존한다.
+            return verifiedSummary(
+                batch.stream()
+                    .map(
+                        target ->
+                            new PortfolioAnalysisResult.AssetImpactResult(
+                                target.assetName(),
+                                null,
+                                null,
+                                "자료를 확인하지 못해 판단을 보류했어요.",
+                                "",
+                                "",
+                                "근거 원문을 확인한 뒤 다시 분석해야 해요.",
+                                "",
+                                List.of(),
+                                0,
+                                null,
+                                false))
+                    .toList());
+          }
         },
         batchSize);
   }
@@ -800,7 +829,7 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
               unavailable instanceof InvalidResponseException invalid
                   ? invalid.reason
                   : unavailable.getClass().getSimpleName())
-          .log("반대 근거 확인 실패로 새 분석을 저장하지 않습니다.");
+          .log("반대 근거 확인 실패로 해당 종목 판단을 보류합니다.");
       throw new BusinessException(
           org.grit.daynomy.portfolio.exception.PortfolioErrorCode
               .PORTFOLIO_ANALYSIS_RISK_SEARCH_FAILED);
