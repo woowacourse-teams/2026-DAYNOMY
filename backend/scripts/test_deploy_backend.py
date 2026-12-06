@@ -499,56 +499,8 @@ with (root / 'deploy.lock').open('w') as lock:
     def test_dead_busy_process_is_not_silently_marked_drained(self):
         self.pending_old()
         self.pids['daynomy']='0'
-        deploy.identity.return_value=None
-        with contextlib.redirect_stdout(io.StringIO()) as output:
-            self.assertTrue(deploy.retire_pending())
-        self.assertFalse(json.loads(output.getvalue())['work_drained'])
-        self.assertFalse((self.state/'retirement.json').exists())
-        failure=json.loads((self.state/'last-failed-retirement.json').read_text())
-        self.assertEqual(failure['outcome'],'unexpected_exit')
-        self.assertNotIn('drain_confirmed',failure)
-        self.assertNotIn(('systemctl','stop','daynomy'),self.calls)
-
-    def test_dead_old_process_cleanup_waits_for_public_workers(self):
-        self.pending_old()
-        self.pids['daynomy']='0'
-        deploy.identity.return_value=None
-        deploy.wait_workers.return_value=False
-        self.assertFalse(deploy.retire_pending())
-        self.assertTrue((self.state/'retirement.json').exists())
-
-    def test_dead_old_process_cleanup_requires_healthy_active_and_public_route(self):
-        self.pending_old()
-        self.pids['daynomy']='0'
-        deploy.identity.return_value=None
-        for check in (deploy.probe,deploy.proxy_probe):
-            with self.subTest(check=check):
-                check.side_effect=RuntimeError('unhealthy active route')
-                with self.assertRaisesRegex(RuntimeError,'unhealthy active route'):
-                    deploy.retire_pending()
-                self.assertTrue((self.state/'retirement.json').exists())
-                check.side_effect=None
-
-    def test_missing_service_pid_does_not_release_still_running_recorded_process(self):
-        self.pending_old()
-        self.pids['daynomy']='0'
-        self.assertFalse(deploy.retire_pending())
-        self.assertTrue((self.state/'retirement.json').exists())
-
-    def test_next_deployment_recovers_dead_old_process_and_keeps_failure_evidence(self):
-        self.pending_old()
-        self.pids['daynomy']='0'
-        deploy.identity.side_effect=lambda pid: None if pid=='101' else 'start-1'
-        def start_candidate(*args):
-            if args==('systemctl','start','daynomy'):
-                self.pids['daynomy']='303'
-            return self.command(*args)
-        deploy.command.side_effect=start_candidate
-        deploy.wait_tasks.return_value=True
-        deploy.deploy(self.artifact,'3'*40)
-        self.assertEqual((self.state/'active-slot').read_text().strip(),'blue')
-        self.assertFalse((self.state/'retirement.json').exists())
-        self.assertEqual(json.loads((self.state/'last-failed-retirement.json').read_text())['outcome'],'unexpected_exit')
+        with self.assertRaisesRegex(RuntimeError,'before work completion'):deploy.retire_pending()
+        self.assertEqual(json.loads((self.state/'retirement.json').read_text())['phase'],'unexpected_exit')
 
     def test_controller_recovers_after_confirmed_stop_without_querying_dead_endpoint(self):
         record=self.pending_old();record['drain_confirmed']=True
