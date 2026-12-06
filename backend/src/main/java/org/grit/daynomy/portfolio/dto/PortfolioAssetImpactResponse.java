@@ -20,7 +20,7 @@ public record PortfolioAssetImpactResponse(
         String evidenceSentence,
     @Schema(description = "자산 분석에 사용된 웹 검색 출처") List<PortfolioAnalysisSourceResponse> sources,
     @Schema(description = "자산 영향도 순위", example = "1") int rank,
-    @Schema(description = "반대 근거 검색: SOURCES_FOUND, NOT_FOUND. 구형 분석은 null")
+    @Schema(description = "반대 근거 검색: SOURCES_FOUND, NOT_FOUND. 확인 실패·미확인·구형 분석은 null")
         String riskSearchStatus,
     @Schema(description = "양쪽 검색 완료 후 어제·오늘 새 자료가 없음") boolean noNewNews) {
   public PortfolioAssetImpactResponse(

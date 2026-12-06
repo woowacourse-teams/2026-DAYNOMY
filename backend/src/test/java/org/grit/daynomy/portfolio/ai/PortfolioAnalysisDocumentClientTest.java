@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.net.InetAddress;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
@@ -478,9 +479,56 @@ class PortfolioAnalysisDocumentClientTest {
       server.enqueue(
           new MockResponse()
               .setHeader("Content-Type", "text/html")
-              .setBody("a".repeat(512 * 1024 + 1)));
+              .setBody("a".repeat(4 * 1024 * 1024 + 1)));
       assertThat(client.fetch(url, Duration.ofSeconds(2))).isEmpty();
       assertThat(server.getRequestCount()).isEqualTo(4);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void readsArticleInLargeHtmlWithoutKeepingScripts(boolean chunked) throws Exception {
+    try (var server = new MockWebServer();
+        var client = kiaSourceClient()) {
+      server.start();
+      String html =
+          "<title>Company results</title>"
+              + "<meta property='article:published_time' content='2026-12-01'>"
+              + "<script>"
+              + "x".repeat(1024 * 1024)
+              + "</script>"
+              + "<article>Operating profit increased by 10%.</article>";
+      var response = new MockResponse().setHeader("Content-Type", "text/html");
+      server.enqueue(chunked ? response.setChunkedBody(html, 8192) : response.setBody(html));
+      assertThat(
+              client.fetch(
+                  "http://source.example:" + server.getPort() + "/article", Duration.ofSeconds(3)))
+          .hasValueSatisfying(
+              document -> {
+                assertThat(document.body()).isEqualTo("Operating profit increased by 10%.");
+                assertThat(document.publishedOn()).isEqualTo(LocalDate.of(2026, 12, 1));
+              });
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void rejectsOversizedHtmlAndExtractedArticleWithoutTruncation(boolean chunked) throws Exception {
+    try (var server = new MockWebServer();
+        var client = kiaSourceClient()) {
+      server.start();
+      for (String html :
+          List.of(
+              "<script>" + "x".repeat(4 * 1024 * 1024) + "</script><article>Facts.</article>",
+              "<article>" + "가".repeat(180_000) + "</article>")) {
+        var response = new MockResponse().setHeader("Content-Type", "text/html; charset=utf-8");
+        server.enqueue(chunked ? response.setChunkedBody(html, 8192) : response.setBody(html));
+        assertThat(
+                client.fetch(
+                    "http://source.example:" + server.getPort() + "/article",
+                    Duration.ofSeconds(3)))
+            .isEmpty();
+      }
     }
   }
 

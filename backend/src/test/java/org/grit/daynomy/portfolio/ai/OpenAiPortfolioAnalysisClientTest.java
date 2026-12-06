@@ -774,12 +774,17 @@ class OpenAiPortfolioAnalysisClientTest {
         (url, document) ->
             new org.grit.daynomy.portfolio.domain.PortfolioAnalysisSourceDocument(
                 document.title(), "", document.publishedOn()));
-    assertThatThrownBy(() -> client.analyze(targets()))
-        .isInstanceOf(BusinessException.class)
-        .extracting(e -> ((BusinessException) e).errorCode())
-        .isEqualTo(
-            org.grit.daynomy.portfolio.exception.PortfolioErrorCode
-                .PORTFOLIO_ANALYSIS_SOURCE_UNAVAILABLE);
+    var result = client.analyze(targets());
+    assertThat(result.impacts())
+        .allSatisfy(
+            impact -> {
+              assertThat(impact.direction()).isNull();
+              assertThat(impact.impactLevel()).isNull();
+              assertThat(impact.sources()).isEmpty();
+              assertThat(impact.riskSearchStatus()).isNull();
+              assertThat(impact.noNewNews()).isFalse();
+            });
+    assertThat(result.sources()).isEmpty();
     assertThat(riskSearch.nonRiskRequestCount(server)).isEqualTo(2);
   }
 
