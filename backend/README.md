@@ -14,6 +14,7 @@ DAYNOMY의 **포트폴리오 기록과 AI 분석**을 처리하는 Spring Boot A
 | 자산과 거래     | 국내·미국 주식·ETF, 거래 원장, 종가·환율과 수익률 계산 |
 | 콘텐츠          | 뉴스·인물·외부 자료 수집, 통합 검색과 관리자 검수      |
 | 투자 리그       | 주간 순위, 공개 기록, 복기 알림과 기사 기반 AI 질문    |
+| 투자 캘린더     | 주요 일정과 과거 종목 반응 조회                         |
 | 이메일 알림     | 중요 종목 자동 분석, 구독·해지와 예약 발송             |
 | 인증과 운영     | Google OIDC, JWT, 권한 관리와 관측 가능성              |
 
@@ -44,15 +45,19 @@ src/main/java/org/grit/daynomy/
 ├── portfolio/            # 포트폴리오, 거래와 AI 분석
 ├── asset/                # 자산 정보
 ├── market/               # 시장 정보와 종목 분석
+├── keyword/              # 경제 키워드 분석
 ├── exchangerate/         # 환율
+├── investmentcalendar/   # 투자 캘린더와 일정 수집
 ├── league/               # 투자 리그와 순위 집계
 ├── news/                 # 경제 뉴스
 ├── content/              # 외부 콘텐츠와 사용자 반응
 ├── person/               # 주요 인물과 게시물
 ├── search/               # 통합 검색
 ├── feedback/             # 사용자 피드백
+├── pmfsurvey/            # PMF 설문과 응답 집계
 ├── emailsubscription/    # 포트폴리오 이메일 알림
 ├── external/             # 외부 API 연동
+├── deployment/           # 배포 중 작업 소유권 관리
 ├── config/               # 애플리케이션 설정
 └── common/               # 공통 응답, 예외와 로깅
 ```
