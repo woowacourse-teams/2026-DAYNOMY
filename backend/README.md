@@ -54,7 +54,6 @@ src/main/java/org/grit/daynomy/
 ├── person/               # 주요 인물과 게시물
 ├── search/               # 통합 검색
 ├── feedback/             # 사용자 피드백
-├── pmfsurvey/            # PMF 설문과 응답 집계
 ├── emailsubscription/    # 포트폴리오 이메일 알림
 ├── external/             # 외부 API 연동
 ├── deployment/           # 배포 중 작업 소유권 관리
@@ -202,7 +201,6 @@ Actuator와 Prometheus 메트릭, OpenTelemetry 트레이싱, 요청 식별자�
 
 - [백엔드 ADR](./docs/adr)
 - [포트폴리오 일괄 편집](./docs/portfolio-bulk-edit.md)
-- [PMF 설문 API 운영과 집계](./docs/pmf-survey.md)
 - [투자리그 문서](../docs/league/README.md)
 - [검색 문서](../docs/search/README.md)
 - [부하 테스트](./loadtest/README.md)

@@ -63,7 +63,6 @@ frontend/
 │   │   ├── portfolio-review/   # 분석 공유와 의견·검토안
 │   │   ├── investment-calendar/ # 투자 캘린더
 │   │   ├── email-subscription/  # 이메일 구독
-│   │   ├── pmf-survey/         # PMF 설문
 │   │   ├── league/             # 투자 리그와 공개 프로필
 │   │   ├── news/               # 소식 목록과 상세
 │   │   ├── search/             # 통합 검색
