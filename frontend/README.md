@@ -72,10 +72,10 @@ frontend/
 │   │   ├── stock-content/      # 종목별 콘텐츠
 │   │   ├── stocks/             # 종목 정보
 │   │   ├── feedback/           # 사용자 피드백
-│   │   ├── account/            # 마이페이지와 계정 설정
+│   │   ├── account/            # 로그인·마이페이지와 회원 API
 │   │   ├── admin/              # 관리자 화면
 │   │   ├── navigation/         # 서비스 내비게이션
-│   │   ├── pages/              # 로그인·공통 페이지와 회원 API
+│   │   ├── pages/              # 안내·404 공통 페이지
 │   │   └── landing/            # 서비스 소개
 │   ├── analytics.ts            # 사용자 행동 분석
 │   └── App.tsx                 # 라우팅과 앱 진입점
