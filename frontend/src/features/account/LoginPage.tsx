@@ -1,9 +1,9 @@
 import { Link, useSearchParams } from 'react-router-dom';
 import { useEffect, useRef } from 'react';
-import '../LoginPage.css';
-import { getApiUrl } from '../api';
-import { safeReturnPath } from '../../../auth/returnPath';
-import { isAdminOnlyHostname } from '../../../serviceDomain';
+import './LoginPage.css';
+import { getApiUrl } from './api';
+import { safeReturnPath } from '../../auth/returnPath';
+import { isAdminOnlyHostname } from '../../serviceDomain';
 
 function GoogleIcon() {
   return (

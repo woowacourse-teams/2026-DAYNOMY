@@ -116,7 +116,7 @@ const PeoplePage = lazy(() =>
 const InfoPage = lazy(() =>
   import('./features/pages/components/InfoPage').then((module) => ({ default: module.InfoPage })),
 );
-const LoginPage = lazy(() => import('./features/pages/components/LoginPage'));
+const LoginPage = lazy(() => import('./features/account/LoginPage'));
 const SearchPage = lazy(() => import('./features/search/SearchPage'));
 const AdminNewsPage = lazy(() =>
   import('./features/admin/AdminNewsPage').then((module) => ({ default: module.AdminNewsPage })),
