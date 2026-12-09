@@ -538,10 +538,10 @@ with (root / 'deploy.lock').open('w') as lock:
 
 
 class CandidatePriorityTest(unittest.TestCase):
-    def test_candidate_restart_is_fenced_until_original_work_retires(self):
+    def test_uncommitted_candidate_is_fenced_but_verified_owner_recovers_during_drain(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder)
-            with patch.object(deploy,'Path',side_effect=lambda value:root if value=='/etc/systemd/system' else Path(value)),patch.object(deploy,'command'):
+            with patch.object(deploy,'Path',side_effect=lambda value:root if value=='/etc/systemd/system' else Path(value)),patch.object(deploy,'command'),patch.object(deploy,'owns_slot',return_value=True):
                 deploy.candidate_override('green',True)
                 file=root/(deploy.SLOTS['green'][0]+'.service.d')/'candidate.conf'
                 self.assertIn('ExecCondition=',file.read_text())
@@ -549,9 +549,20 @@ class CandidatePriorityTest(unittest.TestCase):
                 deploy.candidate_override('green',False,retain_priority=True)
                 self.assertIn('OOMScoreAdjust=500',file.read_text())
                 self.assertNotIn('ExecCondition=',file.read_text())
-                self.assertIn('Restart=no',file.read_text())
+                self.assertIn('Restart=on-failure',file.read_text())
                 deploy.candidate_override('green',False)
                 self.assertFalse(file.exists())
+
+    def test_rollback_or_inactive_slot_cannot_enable_restart_during_drain(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            with patch.object(deploy,'Path',side_effect=lambda value:root if value=='/etc/systemd/system' else Path(value)),patch.object(deploy,'command'),patch.object(deploy,'owns_slot',return_value=False):
+                deploy.candidate_override('green',True)
+                file=root/(deploy.SLOTS['green'][0]+'.service.d')/'candidate.conf'
+                before=file.read_bytes()
+                with self.assertRaisesRegex(RuntimeError,'committed active slot'):
+                    deploy.candidate_override('green',False,retain_priority=True)
+                self.assertEqual(file.read_bytes(),before)
 
 
 class TaskStatusTest(unittest.TestCase):

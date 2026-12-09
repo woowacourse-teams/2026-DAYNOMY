@@ -7,6 +7,8 @@ import org.grit.daynomy.league.domain.WeeklyLeaderboard;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface WeeklyLeaderboardRepository extends JpaRepository<WeeklyLeaderboard, Long> {
+  boolean existsByWeekStartAndLeagueType(LocalDate weekStart, LeagueType leagueType);
+
   Optional<WeeklyLeaderboard> findFirstByWeekStartAndLeagueTypeOrderByCalculationVersionDesc(
       LocalDate weekStart, LeagueType leagueType);
 }

@@ -406,24 +406,18 @@ class LeagueServiceTest {
         false,
         week.minusWeeks(1).atStartOfDay(ZoneId.of("Asia/Seoul")).toInstant());
     given(profileRepository.findAllByLeagueEnabledAtIsNotNull()).willReturn(List.of(profile));
-    var finalized =
-        new WeeklyLeaderboard(
-            week,
-            LeagueTypes.LeagueType.WEEKLY_RETURN,
-            1,
-            week.plusDays(2),
-            "INITIAL_FINALIZATION",
-            List.of());
-    lenient()
-        .when(
-            leaderboardRepository.findFirstByWeekStartAndLeagueTypeOrderByCalculationVersionDesc(
-                week, LeagueTypes.LeagueType.WEEKLY_RETURN))
-        .thenReturn(Optional.of(finalized));
+    given(
+            leaderboardRepository.existsByWeekStartAndLeagueType(
+                any(LocalDate.class), eq(LeagueTypes.LeagueType.WEEKLY_RETURN)))
+        .willAnswer(call -> week.equals(call.getArgument(0)));
 
     service.finalizeWeeks();
 
     then(leaderboardRepository).should(never()).save(any());
-    assertThat(finalized.getCalculationVersion()).isEqualTo(1);
+    then(leaderboardRepository)
+        .should(never())
+        .findFirstByWeekStartAndLeagueTypeOrderByCalculationVersionDesc(
+            week, LeagueTypes.LeagueType.WEEKLY_RETURN);
   }
 
   @Test
