@@ -440,9 +440,11 @@ def candidate_override(slot, enabled, retain_priority=False):
     if enabled:
         atomic(file, '[Service]\nExecCondition=\nOOMScoreAdjust=500\nRestart=no\n')
     elif retain_priority:
-        # Restore the boot ownership condition. While the old JVM is retained,
-        # rollback owns failure recovery; automatic restart can race that handoff.
-        atomic(file, '[Service]\nOOMScoreAdjust=500\nRestart=no\n')
+        # The verified HTTP owner must recover even while old work drains.
+        # Restore ExecCondition so a rollback fences this slot before a restart.
+        if not owns_slot(slot):
+            raise RuntimeError('Only the committed active slot may restart during drain')
+        atomic(file, '[Service]\nOOMScoreAdjust=500\nRestart=on-failure\n')
     else:
         file.unlink(missing_ok=True)
     command('systemctl', 'daemon-reload')
