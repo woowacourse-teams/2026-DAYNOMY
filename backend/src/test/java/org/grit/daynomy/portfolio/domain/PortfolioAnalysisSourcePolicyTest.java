@@ -12,6 +12,10 @@ class PortfolioAnalysisSourcePolicyTest {
         List.of(
             "/?rcpNo=20211222000224",
             "/en/",
+            "/newsroom/archive",
+            "/newsroom/archive/2",
+            "/economy/finance/2",
+            "/apps/newspaper.view?date=20261203&ftype=A",
             "/en/company/investor-relations",
             "/en/pr/list.do?m=&y=2026",
             "/ir_notices.html",
@@ -30,6 +34,8 @@ class PortfolioAnalysisSourcePolicyTest {
     for (String path :
         List.of(
             "/en/q2-2026-business-results/",
+            "/archive/2026/12/new-product-announcement",
+            "/economy/finance/202612030001",
             "/media/pressReleasesDetail?seq=10034577",
             "/pdf_data/20260416172457900K.pdf",
             "/news?articleId=123",

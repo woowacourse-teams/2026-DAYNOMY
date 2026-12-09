@@ -47,6 +47,8 @@ DAYNOMY는 사용자가 다음 질문에 답할 수 있도록 돕습니다.
 - 동일한 종목 분석 재사용과 중복 분석 방지
 - 회원 분석 결과 저장 및 변경 이력 관리
 - 비회원 1회 분석 체험
+- 분석 공유 링크와 비공개 의견·검토안 관리
+- 중요 종목 분석 이메일 알림과 구독 관리
 
 분석 조회와 AI 실행을 분리했습니다. 사용자가 저장된 결과를 확인할 때는 AI를 다시 호출하지 않으며, 포트폴리오가 달라졌거나 새로운 근거를 확인할 때만 별도의 분석을 요청합니다.
 
@@ -59,6 +61,7 @@ DAYNOMY는 사용자가 다음 질문에 답할 수 있도록 돕습니다.
 - 평가금액, 손익과 자산 구성 확인
 - 국내·미국 종가와 환율을 반영한 자산 추이
 - 투자 당시의 보유 이유와 결과 복기
+- 주요 일정과 과거 반응을 확인하는 투자 캘린더
 
 ### 3. 맞춤형 경제 콘텐츠
 
@@ -144,7 +147,8 @@ DAYNOMY는 4명의 개발자가 기획부터 프론트엔드, 백엔드, 테스�
       </td>
       <td width="25%" valign="top" align="left">
         <b>DAYNOMY 이슈 제작·발행</b><br />
-        YouTube·<wbr />Threads·<wbr />X 게시물 수집 자동화<br />
+        외부 게시물 수집·콘텐츠 검수<br />
+        포트폴리오 분석 공유·의견·검토안<br />
         사용자 피드백 관리<br />
         로그 기반 운영 모니터링
       </td>
@@ -205,8 +209,9 @@ DAYNOMY는 4명의 개발자가 기획부터 프론트엔드, 백엔드, 테스�
 | Container  | Docker               |
 | Web Server | Nginx                |
 | Metrics    | Prometheus, Grafana  |
-| Logging    | Grafana Alloy        |
+| Logging    | Grafana Alloy, Loki  |
 | Tracing    | OpenTelemetry, Tempo |
+| Alerting   | Alertmanager, Slack  |
 | Load Test  | k6                   |
 
 ## 시스템 아키텍처
@@ -223,8 +228,9 @@ DAYNOMY는 4명의 개발자가 기획부터 프론트엔드, 백엔드, 테스�
 ├── frontend/         # React 웹 애플리케이션
 ├── monitoring/       # 메트릭·로그·트레이싱 및 알림 설정
 ├── loadtest/         # k6 부하 테스트
-├── docs/             # 접근성·부하 테스트 등 공통 문서
+├── docs/             # 공통 문서
 ├── .github/          # CI/CD 워크플로
+├── .githooks/        # 로컬 커밋 검사
 └── scripts/          # 저장소 공통 스크립트
 ```
 
@@ -276,7 +282,9 @@ npm run build
 - [프론트엔드 변경 이력](./frontend/CHANGELOG.md)
 - [백엔드 ADR](./backend/docs/adr)
 - [프론트엔드 ADR](./frontend/docs/adr)
-- [모니터링 운영 문서](./monitoring/docs)
+- [모니터링 운영 문서](./monitoring/README.md)
+- [투자리그 문서](./docs/league/README.md)
+- [검색 문서](./docs/search/README.md)
 - [부하 테스트 문서](./docs/loadtest)
 - [팀 개발 규칙](./AGENTS.md)
 

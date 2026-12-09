@@ -19,14 +19,16 @@
 
 ## 대상과 스크립트
 
-| API                                  | script                              | 필수·주요 입력                 |
-| ------------------------------------ | ----------------------------------- | ------------------------------ |
-| `GET /api/contents`                  | `loadtest/news-contents-load.js`    | `CASE=FIRST\|MIDDLE\|LAST`     |
-| `GET /api/assets/{assetId}/contents` | `loadtest/asset-contents-load.js`   | `ASSET_ID`, 기본 최소 500건    |
-| `GET /api/content-rankings`          | `loadtest/content-rankings-load.js` | `PERIOD_DAYS=7`, 기본 최소 1건 |
-| `GET /api/news`                      | `loadtest/news-list-load.js`        | `CASE=FIRST\|MIDDLE\|LAST`     |
-| `GET /api/news/{id}`                 | `loadtest/news-detail-load.js`      | 발행된 `NEWS_ID`               |
-| `GET /api/people`                    | `loadtest/people-load.js`           | 기본 최소 1명                  |
+| API                                  | script                                    | 주요 입력·측정                 |
+| ------------------------------------ | ----------------------------------------- | ------------------------------ |
+| `GET /api/news/feed?...sort=POPULAR` | `loadtest/news/news-feed-popular-load.js` | 최초·반복 preflight 응답 시간 |
+| `GET /api/contents`                  | `loadtest/news/news-contents-load.js`     | `CASE=FIRST\|MIDDLE\|LAST`     |
+| `GET /api/assets/{assetId}/contents` | `loadtest/news/asset-contents-load.js`    | `ASSET_ID`, 기본 최소 500건    |
+| `GET /api/content-rankings`          | `loadtest/news/content-rankings-load.js`  | `PERIOD_DAYS=7`, 기본 최소 1건 |
+| `GET /api/news`                      | `loadtest/news/news-list-load.js`         | `CASE=FIRST\|MIDDLE\|LAST`     |
+| `GET /api/news/{id}`                 | `loadtest/news/news-detail-load.js`       | 발행된 `NEWS_ID`               |
+| `GET /api/people`                    | `loadtest/news/people-load.js`            | 기본 최소 1명                  |
+| `GET /api/search/contents`           | `loadtest/news/content-search-load.js`    | 결과가 존재하는 `QUERY`        |
 
 목록 API의 `MIDDLE`, `LAST`는 첫 페이지 preflight의 `totalPages`를 기준으로 실제 페이지를 계산한다. 데이터가 부족하거나 응답 계약이 다르면 본 측정을 시작하지 않는다.
 
@@ -55,75 +57,27 @@ LIMIT 1;
 
 인기 점수 API는 최근 측정 기간에 `content_interactions`가 최소 1건 있어야 한다. 쓰기 부하와 데이터 생성은 이번 범위에 포함하지 않는다.
 
-## GitHub Actions 예시
+## GitHub Actions 실행
 
-`k6 development smoke test`에서 각 스크립트를 하나씩 선택한다.
+일반 소식 API는 `Actions → k6 소식 부하 테스트 → Run workflow`에서 브랜치, `scenario`, `profile`을 선택한다. 콘텐츠 인기 랭킹은 `Actions → k6 콘텐츠 인기 랭킹 부하 테스트`에서 `period_days`를 함께 지정한다. 스크립트 경로, JSON 파라미터와 VUS는 직접 작성하지 않는다.
+새 수동 workflow를 `dev` 브랜치에 반영한 뒤 Actions에서 `dev`를 선택해 실행한다.
 
-인기 종목 콘텐츠 100 RPS:
+| 입력          | 선택 기준                                                                 |
+| ------------- | ------------------------------------------------------------------------- |
+| `scenario`    | `news-popular-feed`, `news-list` 등 API에 맞는 시나리오                   |
+| `profile`     | `빠른 확인` 또는 `100 RPS (초당 100건)`처럼 표시된 부하 수준              |
+| `custom_rps`  | `0`이면 profile 사용, 1 이상이면 해당 RPS를 우선 적용                     |
+| `target`      | 뉴스·종목 ID 또는 `news-content-search`의 검색어                          |
+| `variant`     | `news-list`, `news-contents`의 `FIRST`, `MIDDLE`, `LAST`                  |
+| `run_label`   | 선택 입력. 영문·숫자·`_`·`-`만 허용, 비우면 GitHub 실행 ID로 자동 생성   |
 
-```json
-{
-  "ASSET_ID": 123,
-  "RPS": 100,
-  "VUS": 75,
-  "MAX_VUS": 100,
-  "DURATION": "5m",
-  "RUN": "asset-100-01"
-}
-```
+`warmup-and-measure`는 같은 프로필로 워밍업과 본 측정을 순서대로 실행한다. 워밍업이 성능 기준만 초과해 k6 종료 코드 99를 반환해도 본 측정은 계속하지만, 설정·네트워크·스크립트 오류는 즉시 중단한다. 결과는 실행 요약 표와 `loadtest/result-*.json` artifact에서 확인한다.
 
-콘텐츠 인기순위 100 RPS:
+목록에 없는 150 RPS 등을 측정하려면 `custom_rps=150`을 입력한다. 실행기는 직접 입력값으로 RPS와 VU를 계산하며, 시나리오별 최대 허용 RPS를 넘으면 k6 실행 전에 중단한다.
 
-```json
-{
-  "PERIOD_DAYS": 7,
-  "RPS": 100,
-  "VUS": 75,
-  "MAX_VUS": 100,
-  "DURATION": "5m",
-  "RUN": "rankings-100-01"
-}
-```
+현재 인기순 API에는 애플리케이션 캐시가 없으므로 결과를 COLD/WARM으로 해석하지 않는다. 인기순 스크립트는 같은 실행의 최초·반복 preflight 응답 시간을 별도 기록해 캐시 적용 전 기준값으로 사용한다.
 
-뉴스 목록 100 RPS:
-
-```json
-{
-  "CASE": "FIRST",
-  "RPS": 100,
-  "VUS": 75,
-  "MAX_VUS": 100,
-  "DURATION": "5m",
-  "RUN": "news-first-100-01"
-}
-```
-
-뉴스 상세 100 RPS:
-
-```json
-{
-  "NEWS_ID": 123,
-  "RPS": 100,
-  "VUS": 75,
-  "MAX_VUS": 100,
-  "DURATION": "5m",
-  "RUN": "news-detail-100-01"
-}
-```
-
-주요 인물 100 RPS:
-
-```json
-{
-  "RPS": 100,
-  "VUS": 75,
-  "MAX_VUS": 100,
-  "DURATION": "5m",
-  "RUN": "people-100-01"
-}
-```
-
-각 API에서 300 RPS는 통과하고 500 RPS는 실패하면 400 RPS부터 실행해 50 RPS 단위로 최대 통과 구간을 좁힌다. 결과 JSON은 `loadtest/result-*.json` Actions artifact에 보관된다.
+각 API에서 300 RPS는 통과하고 500 RPS는 실패하면 지원되는 중간 숫자 프로필로 최대 통과 구간을 좁힌다.
 
 ## 스크립트 검증
 
@@ -131,7 +85,10 @@ LIMIT 1;
 
 ```bash
 node --test \
-  loadtest/news-load.test.mjs \
-  loadtest/news-user-api-load.test.mjs \
-  loadtest/k6-dev-workflow.test.mjs
+  loadtest/news/run-news-load.test.mjs \
+  loadtest/news/summarize-news-results.test.mjs \
+  loadtest/news/k6-news-workflow.test.mjs \
+  loadtest/news/news-load.test.mjs \
+  loadtest/news/news-user-api-load.test.mjs \
+  loadtest/league-load.test.mjs
 ```

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Single-EC2 blue/green deployment. Run as root after bootstrap; no schema changes."""
+"""Single-EC2 blue/green deployment. Run as root after bootstrap; migration additions require explicit review."""
 
 import argparse
 import contextlib
@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -190,6 +191,25 @@ for payload in (amount+' swappiness=200',amount):
     return samples
 
 
+def wait_for_post_migration_memory(old):
+    """Reclaim only management memory once, then allow a bounded settling period."""
+    required = candidate_available_required()
+    for attempt in range(7):
+        probe(old)
+        current = available()
+        print(json.dumps({'post_migration_memory': {
+            'attempt': attempt, 'available_kib': current // 1024,
+            'required_kib': required // 1024}}), flush=True)
+        if current >= required:
+            return
+        if attempt == 0:
+            reclaim_management_memory(lambda: probe(old))
+        if attempt < 6:
+            time.sleep(5)
+    raise RuntimeError(f'Insufficient memory after migration: available={current // 1024} KiB, '
+                       f'required={required // 1024} KiB; traffic was not switched')
+
+
 def probe(slot):
     _, api, management = SLOTS[slot]
     for path in ('health', 'health/readiness'):
@@ -261,7 +281,7 @@ def wait_tasks(slot, timeout=300, legacy_idle=False):
         time.sleep(0.5)
 
 
-def migrations(path):
+def migrations(path, include_config=False):
     with zipfile.ZipFile(path) as archive:
         if archive.testzip() is not None:
             raise RuntimeError('JAR checksum validation failed')
@@ -270,7 +290,89 @@ def migrations(path):
         if 'BOOT-INF/classes/org/grit/daynomy/deployment/DeploymentTasksEndpoint.class' not in archive.namelist():
             raise RuntimeError('JAR lacks background task drain support')
         return {name: hashlib.sha256(archive.read(name)).hexdigest()
-                for name in archive.namelist() if name.startswith('BOOT-INF/classes/db/migration/') and name.endswith('.sql')}
+                for name in archive.namelist() if name.startswith('BOOT-INF/classes/db/migration/') and (name.endswith('.sql') or include_config and name.endswith('.sql.conf'))}
+
+
+def migration_additions(old_jar, artifact, approved=False):
+    previous, candidate = migrations(old_jar, True), migrations(artifact, True)
+    if previous == candidate:
+        return []
+    if any(candidate.get(name) != digest for name, digest in previous.items()):
+        raise RuntimeError('Schema migrations differ: existing SQL must not change or disappear')
+    added = sorted(set(candidate) - set(previous))
+    # Repeatable scripts may replace objects used by the old app. This path is
+    # deliberately limited to new versioned migrations reviewed for compatibility.
+    sql_files = [name for name in added if name.endswith('.sql')]
+    if any(not re.fullmatch(r'BOOT-INF/classes/db/migration/V[0-9][0-9._]*__[^/]+\.sql', name)
+           for name in sql_files) or any(name not in sql_files and name[:-5] not in sql_files for name in added):
+        raise RuntimeError('Only new versioned SQL migrations are supported')
+    if not approved:
+        raise RuntimeError('Schema migrations differ; explicitly approve backward-compatible additions')
+    with zipfile.ZipFile(artifact) as archive:
+        if 'BOOT-INF/classes/org/grit/daynomy/deployment/DeploymentMigration.class' not in archive.namelist():
+            raise RuntimeError('Candidate lacks the standalone migration entry point')
+    return added
+
+
+def migrate_release(release, old):
+    # Reuse the active JVM's actual environment (including profile and DB
+    # overrides). Credentials never enter argv, files, or deployment logs.
+    pid = command('systemctl', 'show', SLOTS[old][0], '-p', 'MainPID', '--value')
+    if not re.fullmatch(r'[1-9][0-9]*', pid):
+        raise RuntimeError('Active JVM is unavailable for migration configuration')
+    process = PROC_ROOT / pid
+    environment = dict(entry.split('=', 1) for entry in
+                       (process / 'environ').read_bytes().decode().split('\0') if '=' in entry)
+    for name in ('JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', '_JAVA_OPTIONS'):
+        environment.pop(name, None)
+    java = str((process / 'exe').resolve(strict=True))
+    user = command('systemctl', 'show', SLOTS[old][0], '-p', 'User', '--value')
+    if user != 'ec2-user':
+        raise RuntimeError('Unexpected backend service user')
+    process = None
+    termination_requested = False
+
+    def terminate_migration(signum, frame):
+        nonlocal termination_requested
+        termination_requested = True
+        # Popen may have created the child but not returned its handle yet.
+        # Defer the exception until the handle is available for cleanup.
+        if process is not None:
+            raise SystemExit(128 + signum)
+
+    previous_handler = signal.signal(signal.SIGTERM, terminate_migration)
+    try:
+        process = subprocess.Popen([
+            java, '-Xmx128m', '-XX:MaxMetaspaceSize=128m',
+            '-XX:+UseSerialGC', '-Dloader.main=org.grit.daynomy.deployment.DeploymentMigration',
+            '-cp', str(release), 'org.springframework.boot.loader.launch.PropertiesLauncher',
+            '--spring.flyway.enabled=true', '--spring.flyway.validate-on-migrate=true',
+            '--spring.flyway.clean-disabled=true', '--spring.flyway.out-of-order=false',
+            '--spring.flyway.target=latest',
+        ], cwd=APP, env=environment, user=user, group=user, extra_groups=[],
+            start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if termination_requested:
+            raise SystemExit(128 + signal.SIGTERM)
+        result = process.wait(timeout=300)
+    except BaseException:
+        # A second termination request must not interrupt child reaping or
+        # release deploy.lock while the migration still runs.
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        if process is not None:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGTERM)
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+        raise
+    finally:
+        signal.signal(signal.SIGTERM, previous_handler)
+    if result != 0:
+        raise RuntimeError('Database migration failed; traffic was not switched. Inspect Flyway history before retrying')
+    probe(old)
 
 
 @contextlib.contextmanager
@@ -338,9 +440,11 @@ def candidate_override(slot, enabled, retain_priority=False):
     if enabled:
         atomic(file, '[Service]\nExecCondition=\nOOMScoreAdjust=500\nRestart=no\n')
     elif retain_priority:
-        # Restore the boot ownership condition. While the old JVM is retained,
-        # rollback owns failure recovery; automatic restart can race that handoff.
-        atomic(file, '[Service]\nOOMScoreAdjust=500\nRestart=no\n')
+        # The verified HTTP owner must recover even while old work drains.
+        # Restore ExecCondition so a rollback fences this slot before a restart.
+        if not owns_slot(slot):
+            raise RuntimeError('Only the committed active slot may restart during drain')
+        atomic(file, '[Service]\nOOMScoreAdjust=500\nRestart=on-failure\n')
     else:
         file.unlink(missing_ok=True)
     command('systemctl', 'daemon-reload')
@@ -474,7 +578,7 @@ def retire_pending():
     return True
 
 
-def deploy(artifact, version):
+def deploy(artifact, version, approve_migrations=False):
     if not re.fullmatch(r'[a-f0-9]{40}(?:-bg[0-9]+)?', version):
         raise RuntimeError('Invalid immutable release version')
     old = (STATE / 'active-slot').read_text().strip()
@@ -483,8 +587,7 @@ def deploy(artifact, version):
     new = 'green' if old == 'blue' else 'blue'
     old_jar = (STATE / (old + '.jar')).resolve(strict=True)
     artifact = artifact.resolve(strict=True)
-    if migrations(old_jar) != migrations(artifact):
-        raise RuntimeError('Schema migrations differ; stage a reviewed compatible migration separately')
+    added_migrations = migration_additions(old_jar, artifact, approve_migrations)
     probe(old)
     timer = 'daynomy-dev-retirement.timer' if ENVIRONMENT == 'development' else 'daynomy-retirement.timer'
     if not is_active(timer):
@@ -505,6 +608,10 @@ def deploy(artifact, version):
     elif artifact != release:
         shutil.copyfile(artifact, release)
         os.chmod(release, 0o644)
+    if added_migrations:
+        print(json.dumps({'migration_additions': added_migrations, 'version': version}), flush=True)
+        migrate_release(release, old)
+        wait_for_post_migration_memory(old)
     link = STATE / (new + '.jar')
     temporary = STATE / ('.' + new + '.jar')
     temporary.unlink(missing_ok=True)
@@ -606,6 +713,7 @@ def main():
     parser.add_argument('--environment', choices=('development', 'production'), default='production')
     parser.add_argument('--artifact', type=Path)
     parser.add_argument('--version')
+    parser.add_argument('--approve-compatible-migrations', action='store_true')
     parser.add_argument('--owns-slot', choices=SLOTS)
     parser.add_argument('--prepare-slot', choices=SLOTS)
     parser.add_argument('--retire-pending', action='store_true')
@@ -631,7 +739,7 @@ def main():
         parser.error('--artifact and --version are required for deployment')
     with (STATE / 'deploy.lock').open('a+') as stream:
         fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        deploy(args.artifact, args.version)
+        deploy(args.artifact, args.version, args.approve_compatible_migrations)
 
 
 if __name__ == '__main__':

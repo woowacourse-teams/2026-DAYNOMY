@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { getApiUrl } from '../../src/api/client';
-import LoginPage from '../../src/features/pages/components/LoginPage';
+import LoginPage from '../../src/features/account/LoginPage';
 
 function renderLogin(path = '/login') {
   const router = createMemoryRouter([{ path: '/login', element: <LoginPage /> }], {

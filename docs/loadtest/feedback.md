@@ -12,39 +12,16 @@
 
 ## GitHub Actions 실행
 
-`Actions → k6 development smoke test → Run workflow`에서 다음 값을 입력한다.
+`Actions → k6 쓰기 API 부하 테스트 → Run workflow`에서 다음 값을 선택한다.
+새 수동 workflow를 `dev` 브랜치에 반영한 뒤 Actions에서 `dev`를 선택해 실행한다.
 
-script:
+- `scenario`: `feedback-create`
+- `profile`: 한국어 설명이 표시된 부하 수준
+- `custom_rps`: 목록에 없는 RPS를 직접 입력할 때만 지정, 기본값 `0`
+- `confirm_write`: 체크
+- `run_label`: 선택 입력
 
-```text
-loadtest/feedback-load.js
-```
-
-30초 워밍업:
-
-```json
-{
-  "RPS": 100,
-  "VUS": 100,
-  "MAX_VUS": 150,
-  "DURATION": "30s",
-  "RUN": "feedback-100-warmup"
-}
-```
-
-공식 측정:
-
-```json
-{
-  "RPS": 100,
-  "VUS": 100,
-  "MAX_VUS": 150,
-  "DURATION": "5m",
-  "RUN": "feedback-100-measure"
-}
-```
-
-쓰기 테스트라서 30초 워밍업도 약 3,001건을 저장한다. 서버가 이미 준비된 상태라면 워밍업은 생략할 수 있다.
+RPS, VUS, MAX_VUS, 측정 시간과 스크립트 경로는 공통 실행기가 프로필에 맞춰 결정한다. 쓰기 테스트는 추가 외부 워밍업을 하지 않고 스크립트의 사전 검증 1건 후 본 측정을 한 번 실행한다.
 
 ## 판정 기준
 

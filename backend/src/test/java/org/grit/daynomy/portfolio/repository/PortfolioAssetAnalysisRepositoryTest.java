@@ -90,6 +90,17 @@ class PortfolioAssetAnalysisRepositoryTest extends SharedDatabaseTest {
     assertThat(rows.getFirst().getExpiresAt()).isEqualTo(ANALYZED_AT.plusSeconds(3602));
   }
 
+  @Test
+  void expiredInputVersionsAreRemovedWithoutDeletingValidCache() throws Exception {
+    save("삼성전자", "old-input", "model", ANALYZED_AT, ANALYZED_AT.plusSeconds(1), "이전 입력이에요.");
+    save("삼성전자", "new-input", "model", ANALYZED_AT, ANALYZED_AT.plusSeconds(60), "최신 입력이에요.");
+    repository.deleteExpired(ANALYZED_AT.plusSeconds(2));
+    entityManager.clear();
+    assertThat(repository.findAll())
+        .extracting(org.grit.daynomy.portfolio.domain.PortfolioAssetAnalysis::getAnalysisVersion)
+        .containsExactly("new-input");
+  }
+
   private void save(
       String name,
       String version,

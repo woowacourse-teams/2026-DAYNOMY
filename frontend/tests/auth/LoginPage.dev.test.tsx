@@ -4,7 +4,7 @@
 import { cleanup, render } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, expect, it } from 'vitest';
-import LoginPage from '../../src/features/pages/components/LoginPage';
+import LoginPage from '../../src/features/account/LoginPage';
 
 afterEach(cleanup);
 

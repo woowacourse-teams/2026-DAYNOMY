@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.net.InetAddress;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
@@ -56,6 +57,70 @@ class PortfolioAnalysisDocumentClientTest {
     } finally {
       logger.detachAppender(appender);
       appender.stop();
+    }
+  }
+
+  @Test
+  void mainArticleWinsOverHeaderWithTheSameBodySelector() throws Exception {
+    try (var client = new PortfolioAnalysisDocumentClient()) {
+      var document =
+          client.parse(
+              """
+          <header><div class="article-body">Unrelated promotional summary.</div></header>
+          <main><div class="article-body">Acme cancelled its supply contract after weaker demand.</div></main>
+          """);
+      assertThat(document.body())
+          .isEqualTo("Acme cancelled its supply contract after weaker demand.");
+    }
+  }
+
+  @Test
+  void selectsNewsBodyInsteadOfThePrecedingArticleSummary() throws Exception {
+    try (var client = new PortfolioAnalysisDocumentClient()) {
+      var document =
+          client.parse(
+              """
+          <title>Company news</title>
+          <article class="story-summary">Short summary without supporting facts.</article>
+          <article class="article-wrap01"><p>Acme announced that its new supply contract was cancelled.</p></article>
+          <aside><article class="article-wrap01">Unrelated recommendation.</article></aside>
+          """);
+      assertThat(document.body())
+          .isEqualTo("Acme announced that its new supply contract was cancelled.");
+    }
+  }
+
+  @Test
+  void selectsExplicitArticleBodyOutsideTheFirstTitleOnlyMain() throws Exception {
+    try (var client = new PortfolioAnalysisDocumentClient()) {
+      var document =
+          client.parse(
+              """
+          <title>Company announcement</title>
+          <meta property="article:published_time" content="2026-11-24T15:42:52+09:00">
+          <main class="view">Company announcement Published: 2026-11-24 Link copied!</main>
+          <main class="layout"><article class="editor">Reporter profile</article>
+          <article id="articleText" class="article-body"><p>Acme reported higher revenue and improved operating profitability.</p></article>
+          <aside><article class="article-body">Related company speculation.</article></aside></main>
+          """);
+      assertThat(document.body())
+          .isEqualTo("Acme reported higher revenue and improved operating profitability.");
+      assertThat(document.publishedOn()).isEqualTo(LocalDate.of(2026, 11, 24));
+    }
+  }
+
+  @Test
+  void explicitArticleSearchStillExcludesHiddenNavigationAndRelatedContent() throws Exception {
+    try (var client = new PortfolioAnalysisDocumentClient()) {
+      var document =
+          client.parse(
+              """
+          <nav><div class="article-body">Navigation.</div></nav>
+          <div hidden><div class="article-body">Hidden.</div></div>
+          <div class="related"><div class="article-body">Related.</div></div>
+          <main>Title only</main><div itemprop="articleBody">Verified company facts.</div>
+          """);
+      assertThat(document.body()).isEqualTo("Verified company facts.");
     }
   }
 
@@ -414,9 +479,56 @@ class PortfolioAnalysisDocumentClientTest {
       server.enqueue(
           new MockResponse()
               .setHeader("Content-Type", "text/html")
-              .setBody("a".repeat(512 * 1024 + 1)));
+              .setBody("a".repeat(4 * 1024 * 1024 + 1)));
       assertThat(client.fetch(url, Duration.ofSeconds(2))).isEmpty();
       assertThat(server.getRequestCount()).isEqualTo(4);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void readsArticleInLargeHtmlWithoutKeepingScripts(boolean chunked) throws Exception {
+    try (var server = new MockWebServer();
+        var client = kiaSourceClient()) {
+      server.start();
+      String html =
+          "<title>Company results</title>"
+              + "<meta property='article:published_time' content='2026-12-01'>"
+              + "<script>"
+              + "x".repeat(1024 * 1024)
+              + "</script>"
+              + "<article>Operating profit increased by 10%.</article>";
+      var response = new MockResponse().setHeader("Content-Type", "text/html");
+      server.enqueue(chunked ? response.setChunkedBody(html, 8192) : response.setBody(html));
+      assertThat(
+              client.fetch(
+                  "http://source.example:" + server.getPort() + "/article", Duration.ofSeconds(3)))
+          .hasValueSatisfying(
+              document -> {
+                assertThat(document.body()).isEqualTo("Operating profit increased by 10%.");
+                assertThat(document.publishedOn()).isEqualTo(LocalDate.of(2026, 12, 1));
+              });
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void rejectsOversizedHtmlAndExtractedArticleWithoutTruncation(boolean chunked) throws Exception {
+    try (var server = new MockWebServer();
+        var client = kiaSourceClient()) {
+      server.start();
+      for (String html :
+          List.of(
+              "<script>" + "x".repeat(4 * 1024 * 1024) + "</script><article>Facts.</article>",
+              "<article>" + "가".repeat(180_000) + "</article>")) {
+        var response = new MockResponse().setHeader("Content-Type", "text/html; charset=utf-8");
+        server.enqueue(chunked ? response.setChunkedBody(html, 8192) : response.setBody(html));
+        assertThat(
+                client.fetch(
+                    "http://source.example:" + server.getPort() + "/article",
+                    Duration.ofSeconds(3)))
+            .isEmpty();
+      }
     }
   }
 

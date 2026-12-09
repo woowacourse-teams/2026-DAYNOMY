@@ -69,6 +69,41 @@ class PortfolioAnalysisPriceContextTest {
     assertThat(result.changeRate()).isEqualByComparingTo("5.00");
   }
 
+  @Test
+  void explanationUsesObservedDatesCurrencyAndSignedChangeInsteadOfTodayReturn() {
+    var text = calculate(List.of(close(20, "200"), close(1, "180"))).explanation();
+    assertThat(text).contains("2026-10-22 대비 2026-11-10", "USD 기준 종가는 10% 하락", "실시간 가격이 아니에요");
+    assertThat(text).doesNotContain("오늘", "30일", "수익률", "-10%");
+    assertThat(calculate(List.of(close(20, "200"), close(1, "200"))).explanation())
+        .contains("변동이 없었어요");
+  }
+
+  @Test
+  void staleComparisonDoesNotPresentItsHistoricalRateAsCurrentMovement() {
+    var result = calculate(List.of(close(25, "100"), close(15, "110")));
+    assertThat(result.changeRate()).isEqualByComparingTo("10.00");
+    assertThat(result.explanation()).contains("2026-10-27", "오래되어").doesNotContain("상승", "10%");
+  }
+
+  @Test
+  void delayedExplanationIncludesObservationTimeAndNeverCallsItClosingPrice() {
+    var result =
+        calculate(
+            List.of(
+                close(3, "200"),
+                new Observation(today, now.minusSeconds(300), new BigDecimal("210"), "DELAYED")));
+    assertThat(result.explanation())
+        .contains("지연 시세는 5% 상승", "2026-11-11 11:55 KST")
+        .doesNotContain("종가");
+  }
+
+  @Test
+  void incompleteAvailableContextCannotInventAComparisonPeriod() {
+    assertThat(PortfolioAnalysisPriceContext.unavailable(Status.AVAILABLE).explanation())
+        .contains("확인된 가격 자료가 없어")
+        .doesNotContain("%", "상승", "하락");
+  }
+
   private Observation close(int daysAgo, String price) {
     return new Observation(today.minusDays(daysAgo), null, new BigDecimal(price), "CLOSE");
   }

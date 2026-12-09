@@ -48,6 +48,10 @@ public final class PortfolioAnalysisSourcePolicy {
       return true;
     }
     if (path.isEmpty()) return true;
+    if (path.matches(".*/(archive|archives)(/(page/)?[0-9]{1,4})?")
+        || path.matches(".*/(category|categories|tag|tags)/.*")
+        || path.matches(".*/(news|newsroom|economy|finance|industry|politics)/[a-z-]+/[0-9]{1,3}")
+        || path.endsWith("/newspaper.view")) return true;
     String query = uri.getQuery();
     if (query != null
         && Arrays.stream(query.split("&"))

@@ -13,6 +13,11 @@ public interface PortfolioAssetAnalysisRepository
   List<PortfolioAssetAnalysis> findAllByAssetNameInAndAnalysisVersionAndModelAndExpiresAtAfter(
       List<String> assetNames, String analysisVersion, String model, Instant now);
 
+  @Transactional
+  @Modifying
+  @Query("delete from PortfolioAssetAnalysis a where a.expiresAt < :now")
+  void deleteExpired(Instant now);
+
   // 동시 저장은 허용하되, 먼저 완료된 오래된 결과가 최신 결과를 덮어쓰지 않는다.
   @Transactional
   @Modifying

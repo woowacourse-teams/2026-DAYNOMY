@@ -14,6 +14,7 @@ DAYNOMY의 **포트폴리오 기록과 AI 분석**을 처리하는 Spring Boot A
 | 자산과 거래     | 국내·미국 주식·ETF, 거래 원장, 종가·환율과 수익률 계산 |
 | 콘텐츠          | 뉴스·인물·외부 자료 수집, 통합 검색과 관리자 검수      |
 | 투자 리그       | 주간 순위, 공개 기록, 복기 알림과 기사 기반 AI 질문    |
+| 투자 캘린더     | 주요 일정과 과거 종목 반응 조회                         |
 | 이메일 알림     | 중요 종목 자동 분석, 구독·해지와 예약 발송             |
 | 인증과 운영     | Google OIDC, JWT, 권한 관리와 관측 가능성              |
 
@@ -44,7 +45,9 @@ src/main/java/org/grit/daynomy/
 ├── portfolio/            # 포트폴리오, 거래와 AI 분석
 ├── asset/                # 자산 정보
 ├── market/               # 시장 정보와 종목 분석
+├── keyword/              # 경제 키워드 분석
 ├── exchangerate/         # 환율
+├── investmentcalendar/   # 투자 캘린더와 일정 수집
 ├── league/               # 투자 리그와 순위 집계
 ├── news/                 # 경제 뉴스
 ├── content/              # 외부 콘텐츠와 사용자 반응
@@ -53,6 +56,7 @@ src/main/java/org/grit/daynomy/
 ├── feedback/             # 사용자 피드백
 ├── emailsubscription/    # 포트폴리오 이메일 알림
 ├── external/             # 외부 API 연동
+├── deployment/           # 배포 중 작업 소유권 관리
 ├── config/               # 애플리케이션 설정
 └── common/               # 공통 응답, 예외와 로깅
 ```
@@ -65,33 +69,6 @@ src/main/java/org/grit/daynomy/
 - `Repository`: 데이터 접근
 
 요청 DTO, 응답 DTO와 Domain을 분리하며 Domain 객체를 API 응답으로 직접 노출하지 않습니다.
-
-## 포트폴리오 분석
-
-분석 조회는 저장된 결과를 반환하며 AI를 새로 호출하지 않습니다. 자산 변경, 처리 중, 근거 재확인과 실패 상태를 구분하고 새로운 분석과 최신 근거 확인을 별도 요청으로 처리합니다.
-
-| Method | Endpoint                                   | 설명                        |
-| ------ | ------------------------------------------ | --------------------------- |
-| `GET`  | `/api/users/me/portfolio/analysis`         | 저장된 최신 분석 조회       |
-| `POST` | `/api/users/me/portfolio/analysis`         | 현재 포트폴리오 분석 생성   |
-| `POST` | `/api/users/me/portfolio/analysis/refresh` | 기존 분석의 근거 재확인     |
-| `GET`  | `/api/users/me/portfolio/analysis/history` | 최근 분석 변경 이력 조회    |
-| `POST` | `/api/portfolio/analysis`                  | 비회원 포트폴리오 분석 체험 |
-
-전체 API 계약은 애플리케이션 실행 후 Swagger UI에서 확인할 수 있습니다.
-
-### 공유 링크의 작성자 추가 설명
-
-`PUT /api/users/me/portfolio/analysis/shares/{shareId}/explanation`에
-`{"content":"추가 설명"}`을 보내면 활성 공유 링크의 주인만 공개 설명을 수정할 수 있습니다.
-일반 텍스트 최대 2,000자이며, 빈 내용은 공개 설명을 내립니다. 만료·중단된 링크는 수정할 수 없습니다.
-응답은 기존 작성자 전용 공유 응답이며, `additionalExplanation`과
-`additionalExplanationUpdatedAt`이 추가됩니다. 설명이 없으면 두 값 모두 `null`입니다.
-공개 조회에서도 이 두 필드를 제공하므로 로그인하지 않은 방문자도 설명을 읽을 수 있습니다.
-댓글·답글은 기존처럼 의견 작성자와 포트폴리오 주인에게만 보입니다.
-같은 공유의 링크를 재발급해도 추가 설명은 유지됩니다.
-
-배포 시 V94 마이그레이션을 포함한 백엔드를 먼저 적용한 뒤 프론트엔드를 적용합니다.
 
 ## 포트폴리오 대시보드 장중 지연 시세 (#683)
 
@@ -189,6 +166,25 @@ http://localhost:8080/login/oauth2/code/google
 
 핵심 비즈니스 규칙, API 계약, 인증 경계와 데이터 정합성을 우선 검증합니다. DB 테스트에는 PostgreSQL Testcontainers를 사용합니다.
 
+## 백엔드 CI/CD
+
+| 워크플로 | 실행 조건과 역할 |
+| -------- | ---------------- |
+| [backend-ci.yml](../.github/workflows/backend-ci.yml) | 지정 경로가 변경된 `dev`·`main` 대상 PR. 포맷·빌드와 `main`·`heavy` 테스트 묶음을 검증 |
+| [backend-dev-cd.yml](../.github/workflows/backend-dev-cd.yml) | 지정 경로가 변경된 `dev` push 또는 수동 실행. 개발 빌드·테스트·배포와 명시적인 점검 작업 |
+| [backend-cd.yml](../.github/workflows/backend-cd.yml) | 지정 경로가 변경된 `main` push 또는 수동 실행으로 운영 배포. 이 워크플로 자체를 바꾸는 `main` 대상 PR에서는 빌드 검증 |
+
+개발 CD의 `verify_only`, 메모리 실험, 기존 릴리스 작업은 일반 신규 빌드·배포와 별도 경로입니다. 개발 CD는 `backend/docs/**`, `backend/scripts/**`, `backend/loadtest/**`를 push 경로에서 제외하지만 `backend/README.md`는 제외하지 않습니다. 운영 CD의 push 경로에는 `backend/**`가 포함됩니다.
+
+배포 절차와 실험 기록은 다음 문서를 용도에 맞게 확인합니다.
+
+- [배포 전환 ADR](./docs/adr/261124-단일-EC2-백엔드-배포-전환.md): 두 JVM의 트래픽·작업 소유권 전환, 공유 상태와 적용 한계
+- [백엔드 배포 절차](./docs/backend-bluegreen-runbook.md): 설치·전환·롤백 절차와 날짜별 개발 검증 기록
+- [개발 서버 메모리 준비](./docs/development-memory-bluegreen.md): 개발 환경의 메모리 실험 조건과 수행 결과
+- [운영 Blue/Green 적용·검증](./docs/production-bluegreen.md): 운영 최초 이관과 이후 배포, API 공백 비교 조건
+
+최초 설치와 이후 전환을 구분합니다. 문서에 기록된 개발·로컬 실험 결과를 운영 환경의 검증 결과로 해석하지 않습니다.
+
 ## 관측 가능성
 
 Actuator와 Prometheus 메트릭, OpenTelemetry 트레이싱, 요청 식별자를 포함한 구조화 로그를 제공합니다. 자세한 구성은 [모니터링 문서](../monitoring/docs)를 확인해 주세요.
@@ -197,8 +193,8 @@ Actuator와 Prometheus 메트릭, OpenTelemetry 트레이싱, 요청 식별자�
 
 - [백엔드 ADR](./docs/adr)
 - [포트폴리오 일괄 편집](./docs/portfolio-bulk-edit.md)
-- [PMF 설문 API 운영과 집계](./docs/pmf-survey.md)
-- [투자 리그 AI 복기 기술 명세](../docs/league-ai-review-technical.md)
+- [투자리그 문서](../docs/league/README.md)
+- [검색 문서](../docs/search/README.md)
 - [부하 테스트](./loadtest/README.md)
 - [공통 부하 테스트 문서](../docs/loadtest)
 - [모니터링 운영 문서](../monitoring/docs)
