@@ -5,6 +5,7 @@ import static org.grit.daynomy.portfolio.service.PortfolioTransactionTimings.Pha
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
@@ -19,6 +20,7 @@ import org.grit.daynomy.portfolio.domain.Portfolio;
 import org.grit.daynomy.portfolio.domain.PortfolioHolding;
 import org.grit.daynomy.portfolio.domain.PortfolioHoldingChangeType;
 import org.grit.daynomy.portfolio.domain.PortfolioHoldingHistory;
+import org.grit.daynomy.portfolio.domain.PortfolioLedgerEntry;
 import org.grit.daynomy.portfolio.domain.PortfolioTransactionType;
 import org.grit.daynomy.portfolio.dto.PortfolioTransactionRequest;
 import org.grit.daynomy.portfolio.dto.PortfolioTransactionResponse;
@@ -26,6 +28,7 @@ import org.grit.daynomy.portfolio.dto.SavedPortfolioHoldingResponse;
 import org.grit.daynomy.portfolio.exception.PortfolioErrorCode;
 import org.grit.daynomy.portfolio.repository.PortfolioHoldingHistoryRepository;
 import org.grit.daynomy.portfolio.repository.PortfolioHoldingRepository;
+import org.grit.daynomy.portfolio.repository.PortfolioLedgerReadRepository;
 import org.grit.daynomy.portfolio.repository.PortfolioRepository;
 import org.grit.daynomy.portfolio.service.OriginalPortfolioChanged;
 import org.grit.daynomy.portfolio.service.PortfolioExchangeRateService;
@@ -51,6 +54,7 @@ public class PortfolioTransactionServiceV2 {
   private final AssetRepository assetRepository;
   private final PortfolioHoldingRepository holdingRepository;
   private final PortfolioHoldingHistoryRepository historyRepository;
+  private final PortfolioLedgerReadRepository ledgerReadRepository;
   private final PortfolioLedgerCalculator ledgerCalculator;
   private final PortfolioSnapshotServiceV2 snapshotService;
   private final PortfolioExchangeRateService exchangeRates;
@@ -152,18 +156,33 @@ public class PortfolioTransactionServiceV2 {
     transaction.recordTradeTime(request.tradeTime());
     historyRepository.saveAndFlush(transaction);
 
-    List<PortfolioHoldingHistory> histories =
-        timings.record(
-            V2,
-            HISTORY_READ,
-            () -> historyRepository.findOrderedWithAssetsByPortfolioId(portfolio.getId()));
+    boolean refreshSnapshots = request.tradeDate().isBefore(LocalDate.now(ZoneId.of("Asia/Seoul")));
+    List<PortfolioHoldingHistory> snapshotHistories =
+        refreshSnapshots
+            ? timings.record(
+                V2,
+                HISTORY_READ,
+                () -> historyRepository.findOrderedWithAssetsByPortfolioId(portfolio.getId()))
+            : List.of();
+    List<? extends PortfolioLedgerEntry> entries =
+        refreshSnapshots
+            ? snapshotHistories
+            : timings.record(
+                V2,
+                HISTORY_READ,
+                () -> ledgerReadRepository.findOrderedByPortfolioId(portfolio.getId()));
     PortfolioLedgerCalculator.LedgerResult ledger =
-        timings.record(V2, LEDGER_REPLAY, () -> ledgerCalculator.replay(histories));
+        timings.record(V2, LEDGER_REPLAY, () -> ledgerCalculator.replay(entries));
     SavedPortfolioHoldingResponse holding = applyPosition(portfolio, asset, current, ledger);
     timings.run(
         V2,
         SNAPSHOT_REFRESH,
-        () -> snapshotService.refresh(portfolio, histories, request.tradeDate(), rates));
+        () -> {
+          // 같은 날짜 판단을 사용한다. 자정이 지나도 빈 이력으로 과거 스냅샷을 갱신하지 않는다.
+          if (refreshSnapshots) {
+            snapshotService.refresh(portfolio, snapshotHistories, request.tradeDate(), rates);
+          }
+        });
     events.publishEvent(new OriginalPortfolioChanged(memberId));
     return new PortfolioTransactionResponse(
         transaction.getId(), holding, ledger.realizedProfitLoss());
