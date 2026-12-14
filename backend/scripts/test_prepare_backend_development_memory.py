@@ -10,13 +10,21 @@ ORIGINAL = '''[Unit]
 Description=development
 [Service]
 User=ec2-user
-ExecStart=/usr/lib/jvm/java-21-amazon-corretto.aarch64/bin/java -jar /home/ec2-user/backend/current.jar --server.port=8080
+ExecStart=/usr/bin/java -jar /home/ec2-user/backend/current.jar --server.port=8080
 [Install]
 WantedBy=multi-user.target
 '''
 
 
 class MemoryPreparationTest(unittest.TestCase):
+    def test_old_development_and_new_production_instances_are_rejected_before_changes(self):
+        for instance in ('i-0f2e92d9c7bd8fe06', 'i-0618515972c20bf37'):
+            with self.subTest(instance=instance), patch('sys.argv', ['memory', '--apply']), patch.object(
+                    Path, 'read_text', return_value=instance), patch.object(memory, 'apply') as apply:
+                with self.assertRaisesRegex(RuntimeError, 'non-development instance'):
+                    memory.main()
+                apply.assert_not_called()
+
     def test_pending_or_busy_batch_is_not_full_validation_success(self):
         with patch.object(memory.bootstrap_backend,'completed_development_recalculation',side_effect=RuntimeError('not completed')),patch.object(memory.bootstrap_backend,'idle_original_jobs') as idle:
             self.assertFalse(memory.full_batch_is_idle())

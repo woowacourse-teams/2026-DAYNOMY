@@ -48,7 +48,7 @@ EnvironmentFile={ENVIRONMENT_FILE}
 Environment=MALLOC_ARENA_MAX=2
 ExecCondition=+/usr/bin/python3 {BOOT_HELPER} --environment {deployment.ENVIRONMENT} --owns-slot {slot}
 ExecStartPre=+/usr/bin/python3 {BOOT_HELPER} --environment {deployment.ENVIRONMENT} --prepare-slot {slot}
-ExecStart=/usr/lib/jvm/java-21-amazon-corretto.aarch64/bin/java {flags} -Ddaynomy.deployment.slot={slot} -Ddaynomy.deployment.directory={deployment.STATE} -jar {deployment.STATE}/{slot}.jar --server.address=127.0.0.1 --server.port={api} --management.server.address=127.0.0.1 --management.server.port={management} --management.endpoints.web.exposure.include=health,prometheus,deploymenttasks --server.shutdown=graceful --spring.lifecycle.timeout-per-shutdown-phase=120s --spring.task.scheduling.shutdown.await-termination=true --spring.task.scheduling.shutdown.await-termination-period=120s
+ExecStart=/usr/bin/java {flags} -Ddaynomy.deployment.slot={slot} -Ddaynomy.deployment.directory={deployment.STATE} -jar {deployment.STATE}/{slot}.jar --server.address=127.0.0.1 --server.port={api} --management.server.address=127.0.0.1 --management.server.port={management} --management.endpoints.web.exposure.include=health,prometheus,deploymenttasks --server.shutdown=graceful --spring.lifecycle.timeout-per-shutdown-phase=120s --spring.task.scheduling.shutdown.await-termination=true --spring.task.scheduling.shutdown.await-termination-period=120s
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=150
@@ -94,7 +94,7 @@ WantedBy=timers.target
 
 def idle_original_jobs():
     pid=deployment.command('systemctl','show',deployment.SLOTS['blue'][0],'-p','MainPID','--value')
-    dump=deployment.command('timeout','15','/usr/lib/jvm/java-21-amazon-corretto.aarch64/bin/java',
+    dump=deployment.command('timeout','15','/usr/bin/java',
                             '-Xmx32m','-XX:TieredStopAtLevel=1','-m',
                             'jdk.jcmd/sun.tools.jcmd.JCmd',pid,'Thread.print')
     schedulers=[block for block in re.split(r'\n(?=")',dump)
@@ -191,7 +191,7 @@ def require_development_memory_profile():
     if (any(flag.encode() not in arguments for flag in DEVELOPMENT_JVM_FLAGS.split())
             or deployment.command('systemctl','show',deployment.SLOTS['blue'][0],'-p','NRestarts','--value')!='0'):
         raise RuntimeError('Running development JVM differs from the validated profile or restarted')
-    flags=deployment.command('timeout','15','/usr/lib/jvm/java-21-amazon-corretto.aarch64/bin/java',
+    flags=deployment.command('timeout','15','/usr/bin/java',
                              '-Xmx32m','-XX:TieredStopAtLevel=1','-m',
                              'jdk.jcmd/sun.tools.jcmd.JCmd',pid,'VM.flags')
     if '-XX:+UseSerialGC' not in flags.split():

@@ -290,7 +290,7 @@ class DevelopmentTargetTest(unittest.TestCase):
 
     def test_development_target_rejects_a_production_instance(self):
         bootstrap.configure_environment('development')
-        with patch.object(Path, 'read_text', return_value='i-0c863ab4dc205e273'):
+        with patch.object(Path, 'read_text', return_value='i-0618515972c20bf37'):
             with self.assertRaisesRegex(RuntimeError, 'target instance'):
                 bootstrap.deployment.require_target_instance()
 
