@@ -58,7 +58,7 @@ def main():
     mode.add_argument('--baseline', type=Path)
     args = parser.parse_args()
     instance = Path('/sys/devices/virtual/dmi/id/board_asset_tag').read_text().strip()
-    if instance != 'i-0f2e92d9c7bd8fe06':
+    if instance != 'i-0f8e0c209271b0279':
         raise RuntimeError('Refusing to inspect a non-development instance')
     print(json.dumps({'instance': instance, 'environment': 'development'}), flush=True)
     service = subprocess.check_output([

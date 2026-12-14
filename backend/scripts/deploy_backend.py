@@ -25,7 +25,7 @@ SLOTS = {'blue': ('daynomy', 8080, 8181), 'green': ('daynomy-green', 8082, 8182)
 RESERVE = 256 * 1024 * 1024
 ENVIRONMENT = 'production'
 PUBLIC_ORIGIN = 'https://daynomy.com'
-EXPECTED_INSTANCE = 'i-0c863ab4dc205e273'
+EXPECTED_INSTANCE = 'i-0618515972c20bf37'
 SLICE = 'daynomy-backend.slice'
 PROC_ROOT = Path('/proc')
 CGROUP_ROOT = Path('/sys/fs/cgroup')
@@ -43,7 +43,7 @@ def configure_environment(environment):
     service = 'daynomy-dev' if development else 'daynomy'
     SLOTS = {'blue': (service, 8080, 8181), 'green': (service + '-green', 8082, 8182)}
     PUBLIC_ORIGIN = 'https://dev.daynomy.com' if development else 'https://daynomy.com'
-    EXPECTED_INSTANCE = 'i-0f2e92d9c7bd8fe06' if development else 'i-0c863ab4dc205e273'
+    EXPECTED_INSTANCE = 'i-0f8e0c209271b0279' if development else 'i-0618515972c20bf37'
     SLICE = 'daynomy-backend-dev.slice' if development else 'daynomy-backend.slice'
 
 

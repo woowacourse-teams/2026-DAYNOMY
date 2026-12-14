@@ -238,7 +238,7 @@ def main():
     parser.add_argument('--observe-seconds', type=int, default=600)
     parser.add_argument('--require-full-batch',action='store_true')
     args = parser.parse_args()
-    if Path('/sys/devices/virtual/dmi/id/board_asset_tag').read_text().strip() != 'i-0f2e92d9c7bd8fe06':
+    if Path('/sys/devices/virtual/dmi/id/board_asset_tag').read_text().strip() != 'i-0f8e0c209271b0279':
         raise RuntimeError('Refusing non-development instance')
     if os.geteuid() != 0:
         raise RuntimeError('Run as root')

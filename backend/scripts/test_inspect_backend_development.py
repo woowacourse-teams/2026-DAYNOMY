@@ -17,6 +17,15 @@ spec.loader.exec_module(inspect)
 
 
 class InspectionTest(unittest.TestCase):
+    def test_old_development_and_new_production_instances_are_rejected_before_inspection(self):
+        for instance in ('i-0f2e92d9c7bd8fe06', 'i-0618515972c20bf37'):
+            with self.subTest(instance=instance), patch('sys.argv', ['inspect']), patch.object(
+                    Path, 'read_text', return_value=instance), patch.object(
+                    inspect.subprocess, 'check_output') as command:
+                with self.assertRaisesRegex(RuntimeError, 'non-development instance'):
+                    inspect.main()
+                command.assert_not_called()
+
     def setUp(self):
         self.properties = {'ActiveState': 'active', 'MainPID': '123', 'NRestarts': '82',
                            'ExecMainStartTimestampMonotonic': '10000'}
@@ -59,7 +68,7 @@ class InspectionTest(unittest.TestCase):
             def read(path, *args, **kwargs):
                 value = str(path)
                 if value.endswith('board_asset_tag'):
-                    return 'i-0f2e92d9c7bd8fe06'
+                    return 'i-0f8e0c209271b0279'
                 if value == '/proc/meminfo':
                     return 'MemAvailable: 744580 kB\n'
                 if value.endswith('active-slot'):

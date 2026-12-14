@@ -84,7 +84,7 @@ jobs:
           import re
           from pathlib import Path
 
-          if Path('/sys/devices/virtual/dmi/id/board_asset_tag').read_text().strip() != 'i-0f2e92d9c7bd8fe06':
+          if Path('/sys/devices/virtual/dmi/id/board_asset_tag').read_text().strip() != 'i-0f8e0c209271b0279':
               raise RuntimeError('Development instance required')
           workspace = Path('/home/ec2-user/actions-runner-backend/_work/2026-DAYNOMY/2026-DAYNOMY')
           cache = workspace / 'backend/scripts/__pycache__'
@@ -358,7 +358,7 @@ jobs:
           sudo -n python3 - <<'PYINSPECT'
           import json, pathlib, re, shutil, subprocess
           P=pathlib.Path
-          if P('/sys/devices/virtual/dmi/id/board_asset_tag').read_text().strip()!='i-0f2e92d9c7bd8fe06':
+          if P('/sys/devices/virtual/dmi/id/board_asset_tag').read_text().strip()!='i-0f8e0c209271b0279':
               raise SystemExit('Refusing non-development instance')
           def call(*args):
               return subprocess.run(args,capture_output=True,text=True,timeout=20)

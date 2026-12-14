@@ -643,4 +643,31 @@ class ProductionMemoryAllowlistTest(unittest.TestCase):
             reclaim.assert_not_called()
 
 
+class DeploymentTargetTest(unittest.TestCase):
+    def tearDown(self):
+        deploy.configure_environment('production')
+
+    def test_only_the_new_instance_for_the_selected_environment_is_accepted(self):
+        targets = {'development': 'i-0f8e0c209271b0279',
+                   'production': 'i-0618515972c20bf37'}
+        old_instances = ('i-0f2e92d9c7bd8fe06', 'i-0c863ab4dc205e273')
+        for environment, expected in targets.items():
+            deploy.configure_environment(environment)
+            with self.subTest(environment=environment), patch.object(
+                    Path, 'read_text', return_value=expected + '\n'):
+                deploy.require_target_instance()
+            rejected = (*old_instances, *[target for target in targets.values() if target != expected],
+                        'i-unknown', '')
+            for actual in rejected:
+                with self.subTest(environment=environment, actual=actual), patch.object(
+                        Path, 'read_text', return_value=actual):
+                    with self.assertRaisesRegex(RuntimeError, 'target instance'):
+                        deploy.require_target_instance()
+
+    def test_unreadable_instance_identity_does_not_allow_deployment(self):
+        with patch.object(Path, 'read_text', side_effect=OSError('unavailable')):
+            with self.assertRaises(OSError):
+                deploy.require_target_instance()
+
+
 if __name__ == '__main__': unittest.main()
