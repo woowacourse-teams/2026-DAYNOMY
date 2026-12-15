@@ -36,6 +36,7 @@ class PortfolioTransactionServiceV2Test {
   @Mock AssetRepository assetRepository;
   @Mock PortfolioHoldingRepository holdingRepository;
   @Mock PortfolioHoldingHistoryRepository historyRepository;
+  @Mock PortfolioLedgerReadRepository ledgerReadRepository;
   @Mock PortfolioLedgerCalculator ledgerCalculator;
   @Mock PortfolioSnapshotServiceV2 snapshotService;
   @Mock private org.springframework.transaction.PlatformTransactionManager transactionManager;

@@ -25,7 +25,7 @@ import org.grit.daynomy.common.BaseEntity;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @Entity
 @Table(name = "portfolio_holding_histories")
-public class PortfolioHoldingHistory extends BaseEntity {
+public class PortfolioHoldingHistory extends BaseEntity implements PortfolioLedgerEntry {
 
   private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
 

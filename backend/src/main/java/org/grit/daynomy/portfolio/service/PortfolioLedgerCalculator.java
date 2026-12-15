@@ -8,7 +8,7 @@ import java.util.Map;
 import org.grit.daynomy.asset.domain.Asset;
 import org.grit.daynomy.common.exception.BusinessException;
 import org.grit.daynomy.portfolio.domain.PortfolioHoldingChangeType;
-import org.grit.daynomy.portfolio.domain.PortfolioHoldingHistory;
+import org.grit.daynomy.portfolio.domain.PortfolioLedgerEntry;
 import org.grit.daynomy.portfolio.exception.PortfolioErrorCode;
 import org.springframework.stereotype.Component;
 
@@ -17,11 +17,11 @@ public class PortfolioLedgerCalculator {
 
   private static final int MONEY_SCALE = 2;
 
-  public LedgerResult replay(List<PortfolioHoldingHistory> histories) {
+  public LedgerResult replay(List<? extends PortfolioLedgerEntry> histories) {
     Map<Long, Position> positions = new LinkedHashMap<>();
     BigDecimal realizedProfitLoss = BigDecimal.ZERO;
 
-    for (PortfolioHoldingHistory history : histories) {
+    for (PortfolioLedgerEntry history : histories) {
       Long assetId = history.getAsset().getId();
       PortfolioHoldingChangeType type = history.getChangeType();
       if (type == PortfolioHoldingChangeType.REMOVED) {
