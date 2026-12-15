@@ -7,6 +7,7 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import java.net.URI;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.HashMap;
@@ -22,7 +23,11 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.env.YamlPropertySourceLoader;
+import org.springframework.core.io.ClassPathResource;
 
 class PublicDataStockPriceClientTest {
 
@@ -50,40 +55,53 @@ class PublicDataStockPriceClientTest {
     server.shutdown();
   }
 
-  @Test
-  @DisplayName("주식 시세 API에 시장·기준일·페이지 조건을 전달하고 응답을 매핑한다")
-  void getStockPrices() throws Exception {
+  @ParameterizedTest
+  @EnumSource(
+      value = StockMarket.class,
+      names = {"KOSPI", "KOSDAQ"})
+  @DisplayName("설정된 주식시세 V2 경로에 시장·기준일·페이지 조건을 전달하고 응답을 매핑한다")
+  void getStockPrices(StockMarket market) throws Exception {
+    var config =
+        new YamlPropertySourceLoader()
+            .load("application", new ClassPathResource("application.yaml"))
+            .getFirst();
+    var endpoint = URI.create((String) config.getProperty("external.public-data.stock-price-url"));
+    assertThat(endpoint.getHost()).isEqualTo("apis.data.go.kr");
     server.enqueue(
         new MockResponse()
             .setHeader("Content-Type", "application/json")
-            .setBody(successResponse()));
+            .setBody(successResponse(market)));
     PublicDataStockPriceClient client =
         new PublicDataStockPriceClient(
             new PublicDataProperties(
                 "encoded%2Fkey%2Bvalue%3D",
-                server.url("/stock-prices").toString(),
+                server.url(endpoint.getPath()).toString(),
                 "https://example.com/etf-prices",
                 "https://example.com/listed-stocks",
                 null,
                 null),
             org.springframework.web.client.RestClient.builder());
 
-    var response = client.getStockPrices(LocalDate.of(2026, 9, 18), StockMarket.KOSPI, 2, 1000);
+    var response = client.getStockPrices(LocalDate.of(2026, 9, 18), market, 2, 1000);
 
     assertThat(response.body().totalCount()).isEqualTo(1);
     assertThat(response.items())
         .singleElement()
         .satisfies(
             item -> {
+              assertThat(item.basDt()).isEqualTo("20260918");
+              assertThat(item.mrktCtg()).isEqualTo(market.name());
               assertThat(item.srtnCd()).isEqualTo("005930");
               assertThat(item.clpr()).isEqualTo("82000");
             });
 
     RecordedRequest request = server.takeRequest();
+    assertThat(request.getRequestUrl().encodedPath())
+        .isEqualTo("/1160100/GetStockSecuritiesInfoService_V2/getStockPriceInfo_V2");
     assertThat(request.getRequestUrl().queryParameter("serviceKey"))
         .isEqualTo("encoded/key+value=");
     assertThat(request.getRequestUrl().queryParameter("basDt")).isEqualTo("20260918");
-    assertThat(request.getRequestUrl().queryParameter("mrktCls")).isEqualTo("KOSPI");
+    assertThat(request.getRequestUrl().queryParameter("mrktCls")).isEqualTo(market.name());
     assertThat(request.getRequestUrl().queryParameter("pageNo")).isEqualTo("2");
     assertThat(request.getRequestUrl().queryParameter("numOfRows")).isEqualTo("1000");
     assertThat(request.getRequestUrl().queryParameter("resultType")).isEqualTo("json");
@@ -97,7 +115,7 @@ class PublicDataStockPriceClientTest {
         .containsEntry("event", LogEvent.EXTERNAL_API_COMPLETED.code())
         .containsEntry("api", "PUBLIC_DATA_STOCK_PRICE")
         .containsEntry("operation", "getStockPrices")
-        .containsEntry("market", StockMarket.KOSPI)
+        .containsEntry("market", market)
         .containsEntry("baseDate", LocalDate.of(2026, 9, 18))
         .containsEntry("pageNo", 2)
         .containsEntry("responseCount", 1)
@@ -184,7 +202,7 @@ class PublicDataStockPriceClientTest {
     assertThat(properties.readTimeout()).isEqualTo(Duration.ofSeconds(10));
   }
 
-  private String successResponse() {
+  private String successResponse(StockMarket market) {
     return """
         {
           "response": {
@@ -198,7 +216,7 @@ class PublicDataStockPriceClientTest {
                   "basDt": "20260918",
                   "srtnCd": "005930",
                   "itmsNm": "삼성전자",
-                  "mrktCtg": "KOSPI",
+                  "mrktCtg": "%s",
                   "clpr": "82000",
                   "mrktTotAmt": "489522093910000"
                 }]
@@ -206,7 +224,8 @@ class PublicDataStockPriceClientTest {
             }
           }
         }
-        """;
+        """
+        .formatted(market.name());
   }
 
   private Map<String, Object> keyValues(ILoggingEvent loggingEvent) {
