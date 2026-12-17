@@ -190,6 +190,7 @@ def audit_batch_handoff():
         '--grep', r'deployment\.scheduled\.(started|finished)|Unexpected error occurred in scheduled task',
         '_PID=' + record['pid'], '+', '_PID=' + record['live_batch_new_pid']], text=True, timeout=30)
     events = []
+    starts = []
     errors = []
     for line in journal.splitlines():
         row = json.loads(line)
@@ -198,14 +199,25 @@ def audit_batch_handoff():
             continue
         at_ms = int(row['__REALTIME_TIMESTAMP']) // 1000
         try:
-            message = json.loads(row['MESSAGE']).get('message', '')
+            fields = json.loads(row['MESSAGE'])
+            message = fields.get('message', '')
         except (ValueError, AttributeError):
+            fields = {}
             message = row['MESSAGE']
         if message in ('deployment.scheduled.started', 'deployment.scheduled.finished'):
-            events.append((at_ms, slot, message.rsplit('.', 1)[1]))
+            kind = message.rsplit('.', 1)[1]
+            events.append((at_ms, slot, kind))
+            if kind == 'started':
+                thread = fields.get('thread_name')
+                starts.append({'at_ms': at_ms, 'slot': slot,
+                               'thread': thread if isinstance(thread, str)
+                               and re.fullmatch(r'[a-zA-Z0-9_.-]{1,64}', thread) else None})
         elif 'Unexpected error occurred in scheduled task' in message:
             errors.append((at_ms, slot))
     audit = audit_batch_events(events, old, switched_ms, retired_ms)
+    audit['scheduled_starts'] = [
+        start for start in starts if audit['old_job_started_ms'] <= start['at_ms'] <= retired_ms
+    ]
     audit['old_slot_task_errors'] = sum(slot == old and audit['old_job_started_ms'] <= at <= retired_ms
                                         for at, slot in errors)
     print(json.dumps({'batch_handoff_audit': audit, 'old_pid': record['pid'],
