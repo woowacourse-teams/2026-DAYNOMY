@@ -5,11 +5,11 @@ import { check } from "k6";
 import { SharedArray } from "k6/data";
 import { Counter, Rate, Trend } from "k6/metrics";
 
-// Existing Actions: script=loadtest/member-v1-load.js
+// Development Actions: select the member-get, member-patch, or member-delete scenario.
 // params={"API":"get","RPS":100,"VUS":50,"DURATION":"5m",
 //         "MEMBER_ACCOUNTS_FILE":"/private/runner/accounts-member-v1.json"}
 // The file must already exist on the runner; this script does not fetch Secrets.
-// Local execution uses the same parameters and an absolute or relative file path.
+// Local execution uses the same parameters. Relative fixture paths are resolved from this script.
 const origin = (__ENV.BASE_URL || "").replace(/\/+$/, "");
 const api = __ENV.API || "get";
 const rps = Number(__ENV.RPS || 100);

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Offline member fixture preparation; never connects to a DB or starts a test.
 
-1) python3 loadtest/prepare-member-v1.py seed --api get --namespace lt746-get-01 --out /private/seed.sql
+1) python3 loadtest/member/prepare-member-v1.py seed --api get --namespace lt746-get-01 --out /private/seed.sql
    Execute the generated SQL in DBeaver on daynomy_dev. Export the final result as UTF-8 CSV with headers.
-2) python3 loadtest/prepare-member-v1.py tokens --api get --namespace lt746-get-01 \
+2) python3 loadtest/member/prepare-member-v1.py tokens --api get --namespace lt746-get-01 \
      --csv /private/members.csv --env-file /private/dev.env --out /private/accounts-member-v1.json
    The env file supplies the deployed dev server's JWT_SECRET (Base64) and optional JWT_ISSUER.
    Do not use synthetic unsigned tokens for member APIs. Local development keys are not dev server keys.

@@ -198,6 +198,9 @@ jobs:
                   raise SystemExit("Use REFERENCE_DATE and scalar RPS/DURATION params. ACTION/RPS_STEPS are no longer supported.")
           if os.environ.get("K6_ACCOUNTS_FILE"):
               params["ACCOUNTS_FILE"] = os.environ["K6_ACCOUNTS_FILE"]
+          for key in ("AUTH_ACCOUNTS_FILE", "MEMBER_ACCOUNTS_FILE"):
+              if isinstance(params.get(key), str) and params[key]:
+                  params[key] = os.path.abspath(params[key])
           params["BASE_URL"] = os.environ["BASE_URL"]
 
           warmup_enabled = os.environ.get("LOAD_WARMUP") == "true"

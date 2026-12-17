@@ -282,9 +282,9 @@ test("summary requires all target requests, latency, validation, postcheck and z
   assert.match(s.handleSummary({ metrics }).stdout, /판정: FAIL/);
   assert.match(s.handleSummary({ metrics: {} }).stdout, /판정: FAIL/);
 });
-test("unchanged workflow forwards the private runner file path to this scenario", () => {
+test("workflow resolves the runner fixture from the loadtest root", () => {
   const workflow = readFileSync(
-    new URL("../.github/workflows/k6-dev.yml", import.meta.url),
+    new URL("../../.github/workflows/k6-dev.yml", import.meta.url),
     "utf8",
   );
   const source = workflow
@@ -293,8 +293,9 @@ test("unchanged workflow forwards the private runner file path to this scenario"
     .split("\n")
     .map((line) => line.slice(10))
     .join("\n");
-  const harness = `import json,os,subprocess\nfrom unittest.mock import patch\nsource=json.loads(input())\ncalls=[]\ndef run(args):\n calls.append(args)\n return subprocess.CompletedProcess(args,0)\nwith patch.dict(os.environ,{'K6_PARAMS_JSON':json.dumps({'API':'get','RPS':100,'VUS':50,'MEMBER_ACCOUNTS_FILE':'/private/accounts.json'}),'BASE_URL':'https://dev.daynomy.com','LOADTEST_ID':'746-1','PORTFOLIO_TEST':'false','K6_SCRIPT_NAME':'member-v1-load.js'}),patch('os.path.isfile',return_value=False),patch('subprocess.run',run):\n try:exec(source)\n except SystemExit as e:assert e.code==0\nassert len(calls)==1\nassert 'MEMBER_ACCOUNTS_FILE=/private/accounts.json' in calls[0]\nassert calls[0][-1]=='member-v1-load.js'\nprint('PASS')`;
+  const harness = `import json,os,subprocess\nfrom unittest.mock import patch\nsource=json.loads(input())\ncalls=[]\ndef run(args):\n calls.append(args)\n return subprocess.CompletedProcess(args,0)\nwith patch.dict(os.environ,{'K6_PARAMS_JSON':json.dumps({'API':'get','RPS':100,'VUS':50,'MEMBER_ACCOUNTS_FILE':'fixtures/accounts.json'}),'BASE_URL':'https://dev.daynomy.com','LOADTEST_ID':'746-1','PORTFOLIO_TEST':'false','K6_SCRIPT_NAME':'member/member-v1-load.js'}),patch('os.path.isfile',return_value=False),patch('subprocess.run',run):\n try:exec(source)\n except SystemExit as e:assert e.code==0\nassert len(calls)==1\nassert 'MEMBER_ACCOUNTS_FILE='+os.path.abspath('fixtures/accounts.json') in calls[0]\nassert calls[0][-1]=='member/member-v1-load.js'\nprint('PASS')`;
   const result = spawnSync("python3", ["-c", harness], {
+    cwd: new URL("../", import.meta.url),
     input: JSON.stringify(source),
     encoding: "utf8",
   });

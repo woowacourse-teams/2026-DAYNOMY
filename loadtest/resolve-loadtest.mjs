@@ -78,34 +78,34 @@ const SCENARIOS = {
       fixtureKey: 'LEAGUE_FIXTURE_FILE',
     },
   ),
-  'auth-google': k6('loadtest/auth-v1-load.js', 'auth', {
+  'auth-google': k6('loadtest/auth/auth-v1-load.js', 'auth', {
     fixed: { API: 'google' },
   }),
-  'auth-refresh': k6('loadtest/auth-v1-load.js', 'auth', {
+  'auth-refresh': k6('loadtest/auth/auth-v1-load.js', 'auth', {
     fixed: { API: 'refresh' },
     fixtureKey: 'AUTH_ACCOUNTS_FILE',
     write: true,
   }),
-  'auth-logout': k6('loadtest/auth-v1-load.js', 'auth', {
+  'auth-logout': k6('loadtest/auth/auth-v1-load.js', 'auth', {
     fixed: { API: 'logout' },
     fixtureKey: 'AUTH_ACCOUNTS_FILE',
     write: true,
   }),
-  'member-get': k6('loadtest/member-v1-load.js', 'member', {
+  'member-get': k6('loadtest/member/member-v1-load.js', 'member', {
     fixed: { API: 'get' },
     fixtureKey: 'MEMBER_ACCOUNTS_FILE',
   }),
-  'member-patch': k6('loadtest/member-v1-load.js', 'member', {
+  'member-patch': k6('loadtest/member/member-v1-load.js', 'member', {
     fixed: { API: 'patch' },
     fixtureKey: 'MEMBER_ACCOUNTS_FILE',
     write: true,
   }),
-  'member-delete': k6('loadtest/member-v1-load.js', 'member', {
+  'member-delete': k6('loadtest/member/member-v1-load.js', 'member', {
     fixed: { API: 'delete' },
     fixtureKey: 'MEMBER_ACCOUNTS_FILE',
     write: true,
   }),
-  'feedback-create': k6('loadtest/feedback-load.js', 'write', { write: true }),
+  'feedback-create': k6('loadtest/feedback/feedback-load.js', 'write', { write: true }),
   'content-interaction-create': k6(
     'loadtest/news/content-interactions-load.js',
     'write',

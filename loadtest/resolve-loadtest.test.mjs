@@ -151,6 +151,7 @@ test('write scenarios require explicit confirmation and do not add external warm
     scenario: 'feedback-create',
     confirmWrite: true,
   });
+  assert.equal(resolved.K6_SCRIPT, 'loadtest/feedback/feedback-load.js');
   assert.equal(resolved.LOAD_WARMUP, 'false');
   assert.deepEqual(JSON.parse(resolved.K6_PARAMS_JSON), {
     RPS: 100,
@@ -159,6 +160,18 @@ test('write scenarios require explicit confirmation and do not add external warm
     VUS: 100,
     MAX_VUS: 150,
   });
+});
+
+test('account scenarios resolve their domain scripts and keep the fixture parameter', () => {
+  const fixtureFile = '/private/fixture.json';
+  for (const [scenario, script, fixture] of [
+    ['auth-refresh', 'auth/auth-v1-load.js', 'AUTH_ACCOUNTS_FILE'],
+    ['member-get', 'member/member-v1-load.js', 'MEMBER_ACCOUNTS_FILE'],
+  ]) {
+    const resolved = resolveLoadtest({ ...input, scenario, fixtureFile, confirmWrite: true });
+    assert.equal(resolved.K6_SCRIPT, `loadtest/${script}`);
+    assert.equal(JSON.parse(resolved.K6_PARAMS_JSON)[fixture], fixtureFile);
+  }
 });
 
 test('portfolio adapters preserve internal warmup and private fixture contracts', () => {
