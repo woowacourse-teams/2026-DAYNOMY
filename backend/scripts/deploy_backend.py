@@ -578,7 +578,9 @@ def retire_pending():
     return True
 
 
-def deploy(artifact, version, approve_migrations=False):
+def deploy(artifact, version, approve_migrations=False, wait_for_live_batch=False):
+    if wait_for_live_batch and ENVIRONMENT != 'development':
+        raise RuntimeError('Live batch verification is development-only')
     if not re.fullmatch(r'[a-f0-9]{40}(?:-bg[0-9]+)?', version):
         raise RuntimeError('Invalid immutable release version')
     old = (STATE / 'active-slot').read_text().strip()
@@ -635,12 +637,26 @@ def deploy(artifact, version, approve_migrations=False):
         probe(new)
         if available() < RESERVE:
             raise RuntimeError('Memory reserve breached before switching')
+        if wait_for_live_batch:
+            deadline = time.monotonic() + 180
+            while True:
+                if available() < RESERVE:
+                    raise RuntimeError('Memory reserve breached while waiting for a scheduled batch')
+                scheduled = task_status(old).get('scheduled')
+                if scheduled and scheduled['active'] > 0:
+                    break
+                if time.monotonic() >= deadline:
+                    raise RuntimeError('No running scheduled batch observed before the switch')
+                time.sleep(0.2)
+            probe(new)
         workers = nginx_workers()
         record = retirement_record(old, new, workers)
         if ENVIRONMENT == 'development':
             log_development_batch(old, 'before_switch', record['pid'])
         record['phase'] = 'prepared'
         save_retirement(record)
+        if wait_for_live_batch and not (task_status(old).get('scheduled') or {}).get('active'):
+            raise RuntimeError('The scheduled batch finished before the traffic switch')
         atomic(ROUTE, route(new))
         route_written = True
         command('nginx', '-t')
@@ -656,6 +672,9 @@ def deploy(artifact, version, approve_migrations=False):
         # Running work keeps its POSIX lock and finishes in the old JVM. Only
         # future work changes owner; HTTP must not wait for the long batch.
         atomic(STATE / 'active-slot', new + '\n')
+        if wait_for_live_batch:
+            record['live_batch_switched_ms'] = time.time_ns() // 1000000
+            record['live_batch_new_pid'] = command('systemctl', 'show', SLOTS[new][0], '-p', 'MainPID', '--value')
         record['phase'] = 'draining'
         save_retirement(record)
         for _ in range(15):

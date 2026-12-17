@@ -8,6 +8,18 @@ import operate_backend_development as operations
 
 
 class ActiveArtifactTest(unittest.TestCase):
+    def test_batch_audit_requires_old_job_to_span_switch_and_counts_new_overlap(self):
+        old = [(100, 'blue', 'started'), (300, 'blue', 'finished')]
+        good = operations.audit_batch_events(old + [(320, 'green', 'started')], 'blue', 200, 340)
+        self.assertEqual(good['overlapping_new_slot_starts'], 0)
+        self.assertEqual(good['new_slot_starts_through_retirement'], 1)
+        overlap = operations.audit_batch_events(old + [(150, 'green', 'started')], 'blue', 200, 340)
+        self.assertEqual(overlap['overlapping_new_slot_starts'], 1)
+        with self.assertRaisesRegex(RuntimeError, 'spanning the switch'):
+            operations.audit_batch_events(old, 'blue', 310, 340)
+        with self.assertRaisesRegex(RuntimeError, 'spanning the switch'):
+            operations.audit_batch_events(old[:1], 'blue', 200, 340)
+
     def test_swap_restoration_requires_app_swap_fence_and_memory_headroom(self):
         for cap, available, message in ((1, 800 * 1024, 'swap disabled'),
                                         (0, 736 * 1024, 'exceed 736'),
