@@ -30,6 +30,8 @@ class DevelopmentMemoryInspectionTest(unittest.TestCase):
                     return 'i-0f8e0c209271b0279'
                 if str(self) == owner:
                     return slot
+                if self.name in ('retirement.json', 'last-retirement.json', 'last-deployment.json'):
+                    raise FileNotFoundError(str(self))
                 if str(self) == '/proc/swaps':
                     return 'Filename Type Size Used Priority\n'
                 if str(self).endswith('.service'):

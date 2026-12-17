@@ -15,6 +15,7 @@ from pathlib import Path
 
 import bootstrap_backend
 import deploy_backend
+import prepare_backend_development_memory
 
 
 def transition_sample():
@@ -96,9 +97,49 @@ def repair_proxy():
     print(json.dumps({'development_proxy_repaired':True,'active':slot,'probe_attempts':attempt+1}),flush=True)
 
 
+def restore_host_swap(artifact):
+    slot = (deploy_backend.STATE / 'active-slot').read_text().strip()
+    if slot not in deploy_backend.SLOTS or current_artifact(deploy_backend.APP) != artifact:
+        raise RuntimeError('Active development release changed before swap restoration')
+    unit = deploy_backend.SLOTS[slot][0]
+    pid = deploy_backend.command('systemctl', 'show', unit, '-p', 'MainPID', '--value')
+    start = deploy_backend.identity(pid)
+    if not pid.isdigit() or pid == '0' or start is None:
+        raise RuntimeError('Active development JVM is stopped')
+
+    def verify_active():
+        if ((deploy_backend.STATE / 'active-slot').read_text().strip() != slot
+                or deploy_backend.command('systemctl', 'show', unit, '-p', 'MainPID', '--value') != pid
+                or deploy_backend.identity(pid) != start):
+            raise RuntimeError('Active development JVM changed during swap restoration')
+        deploy_backend.probe(slot)
+        deploy_backend.proxy_probe(slot)
+
+    before = transition_sample()
+    if before.get('memory.swap.max') != 0 or before.get('memory.swap.current') != 0:
+        raise RuntimeError('Development application slice must have swap disabled')
+    verify_active()
+    print(json.dumps({'swap_restore_before': before, 'active_slot': slot,
+                      'pid': pid, 'tasks': deploy_backend.task_status(slot)}), flush=True)
+    prepare_backend_development_memory.ensure_swap()
+    swaps = Path('/proc/swaps').read_text().splitlines()[1:]
+    if sum(int(entry.split()[2]) for entry in swaps) < 1024**2 - 4:
+        raise RuntimeError('Host swap capacity must be at least 1 GiB')
+    deploy_backend.reclaim_development_memory(verify_active)
+    verify_active()
+    after = transition_sample()
+    print(json.dumps({'swap_restore_after': after, 'active_slot': slot,
+                      'pid': pid, 'tasks': deploy_backend.task_status(slot),
+                      'swaps': swaps}), flush=True)
+    if after.get('memory.swap.max') != 0 or after.get('memory.swap.current') != 0:
+        raise RuntimeError('Development application slice swap protection changed')
+    if after['available_kib'] * 1024 <= deploy_backend.candidate_available_required():
+        raise RuntimeError('Available memory must exceed 736 MiB before deployment')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--operation', choices=('bootstrap', 'switch', 'repair-proxy', 'install-retirement'), required=True)
+    parser.add_argument('--operation', choices=('bootstrap', 'switch', 'repair-proxy', 'install-retirement', 'restore-host-swap'), required=True)
     parser.add_argument('--expected-current-sha256', required=True)
     parser.add_argument('--version')
     parser.add_argument('--apply', action='store_true')
@@ -133,6 +174,8 @@ def main():
                     elif args.operation=='install-retirement':
                         bootstrap_backend.install_retirement_timer()
                         print(json.dumps({'retirement_timer_installed':True}),flush=True)
+                    elif args.operation=='restore-host-swap':
+                        restore_host_swap(artifact)
                     else:
                         deploy_backend.deploy(artifact, args.version or '')
 

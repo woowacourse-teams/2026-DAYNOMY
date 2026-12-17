@@ -637,6 +637,8 @@ def deploy(artifact, version, approve_migrations=False):
             raise RuntimeError('Memory reserve breached before switching')
         workers = nginx_workers()
         record = retirement_record(old, new, workers)
+        if ENVIRONMENT == 'development':
+            log_development_batch(old, 'before_switch', record['pid'])
         record['phase'] = 'prepared'
         save_retirement(record)
         atomic(ROUTE, route(new))
@@ -680,6 +682,8 @@ def deploy(artifact, version, approve_migrations=False):
     # Keep the original batch protected until it has actually drained.
     candidate_override(new, False, retain_priority=True)
     retired = retire_pending()
+    if ENVIRONMENT == 'development' and not retired:
+        log_development_batch(old, 'after_switch', record['pid'])
     if (STATE / 'active-slot').read_text().strip() != new:
         raise RuntimeError('New version failed during drain; HTTP was rolled back')
     command('systemctl', 'enable', SLOTS['blue'][0], SLOTS['green'][0])
@@ -688,6 +692,17 @@ def deploy(artifact, version, approve_migrations=False):
         'retirement_pending': not retired, 'timestamp_ms': time.time_ns() // 1000000,
     }, indent=2))
     print(json.dumps({'active': new, 'version': version, 'retirement_pending': not retired}))
+
+
+def log_development_batch(slot, phase, original_pid):
+    try:
+        pid = command('systemctl', 'show', SLOTS[slot][0], '-p', 'MainPID', '--value')
+        tasks = task_status(slot) if pid != '0' else None
+        print(json.dumps({'development_batch': phase, 'slot': slot,
+                          'original_pid': original_pid, 'pid': pid, 'tasks': tasks}), flush=True)
+    except Exception as error:
+        print(json.dumps({'development_batch': phase, 'observation_error': type(error).__name__}),
+              flush=True)
 
 
 def owns_slot(slot):
