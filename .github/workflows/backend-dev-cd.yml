@@ -24,6 +24,8 @@ on:
           - repair-proxy
           - install-retirement
           - restore-host-swap
+          - switch-during-batch
+          - audit-batch-handoff
         default: none
       release_trial_counter:
         description: Numeric suffix for immutable same-release switching trials
