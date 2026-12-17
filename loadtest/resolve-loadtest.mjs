@@ -60,17 +60,17 @@ const SCENARIOS = {
   'news-content-rankings': news('content-rankings'),
   'news-people': news('people'),
   'news-content-search': news('content-search'),
-  'league-rankings': k6('loadtest/league-rankings-load.js', 'read', {
+  'league-rankings': k6('loadtest/league/league-rankings-load.js', 'read', {
     profiles: NUMERIC_PROFILES,
     warmup: 'external',
   }),
   'league-investor-details': k6(
-    'loadtest/league-investor-details-load.js',
+    'loadtest/league/league-investor-details-load.js',
     'read',
     { profiles: NUMERIC_PROFILES, warmup: 'external', targetKey: 'PUBLIC_ID' },
   ),
   'league-follow-summary': k6(
-    'loadtest/league-follow-summary-load.js',
+    'loadtest/league/league-follow-summary-load.js',
     'read',
     {
       profiles: NUMERIC_PROFILES,
@@ -135,7 +135,7 @@ const SCENARIOS = {
     { fixture: 'portfolio1000', write: true },
   ),
   'portfolio-analysis-v1': k6(
-    'loadtest/portfolio-analysis-v1-rps.js',
+    'loadtest/portfolio/analysis/portfolio-analysis-v1-rps.js',
     'analysis',
     {
       profiles: ['1', '10', '20'],
@@ -144,7 +144,7 @@ const SCENARIOS = {
     },
   ),
   'portfolio-analysis-v2': k6(
-    'loadtest/portfolio-analysis-v2-rps.js',
+    'loadtest/portfolio/analysis/portfolio-analysis-v2-rps.js',
     'analysis',
     {
       profiles: ['1', '10', '20'],
@@ -153,7 +153,7 @@ const SCENARIOS = {
     },
   ),
   'portfolio-transactions-v1': k6(
-    'backend/loadtest/transactions-v1.js',
+    'loadtest/portfolio/transactions/transactions-v1.js',
     'transactions',
     {
       profiles: ['smoke', '10', '20', '50', '100', '200'],
@@ -162,7 +162,7 @@ const SCENARIOS = {
     },
   ),
   'portfolio-transactions-v2': k6(
-    'backend/loadtest/transactions-v2.js',
+    'loadtest/portfolio/transactions/transactions-v2.js',
     'transactions',
     {
       profiles: ['smoke', '10', '20', '50', '100', '200'],

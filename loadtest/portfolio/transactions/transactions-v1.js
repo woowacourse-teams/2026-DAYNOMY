@@ -4,7 +4,7 @@ import { createScenario } from "./support/scenario.js";
 
 const config = readConfig("v1");
 const accounts = new SharedArray("portfolio-accounts", () =>
-  JSON.parse(open(__ENV.ACCOUNTS_FILE || "./.local/accounts.json")).sort(
+  JSON.parse(open(__ENV.ACCOUNTS_FILE || "../../.local/accounts.json")).sort(
     (a, b) => a.testNumber - b.testNumber,
   ),
 );

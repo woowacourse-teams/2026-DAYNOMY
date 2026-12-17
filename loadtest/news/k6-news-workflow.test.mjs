@@ -229,7 +229,7 @@ test('the reusable core resolves adapters and keeps result artifacts', () => {
   assert.match(core, /LOAD_CONFIRM_WRITE: \$\{\{ inputs\.confirm_write \}\}/);
   assert.match(core, /run: node loadtest\/news\/run-news-load\.mjs/);
   assert.match(core, /loadtest\/result-\*\.json/);
-  assert.match(core, /backend\/loadtest\/result-\*\.json/);
+  assert.doesNotMatch(core, /backend\/loadtest\/result-\*\.json/);
   assert.match(core, /K6_ACCOUNTS_JSON_GZ_BASE64/);
   assert.match(core, /PORTFOLIO_ACCOUNTS_JSON_GZ_BASE64/);
 });

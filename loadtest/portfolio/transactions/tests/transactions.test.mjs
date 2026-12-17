@@ -159,7 +159,7 @@ async function fixture(
     },
   };
   const files = {
-    "./.local/accounts.json": tokens,
+    "../../.local/accounts.json": tokens,
     "custom-accounts.json": tokens,
   };
   const context = vm.createContext({
@@ -651,7 +651,7 @@ test("stress cannot pass lost commits, missing verification, drops or uncertain 
 
 test("Actions forwards MODE=stress and all five saved presets initialize successfully", async () => {
   const workflow = fs.readFileSync(
-    path.join(root, "../../.github/workflows/k6-dev.yml"),
+    path.join(root, "../../../.github/workflows/k6-dev.yml"),
     "utf8",
   );
   const script = workflow
@@ -677,7 +677,8 @@ test("Actions forwards MODE=stress and all five saved presets initialize success
       env: {
         ...process.env,
         PORTFOLIO_TEST: "true",
-        K6_SCRIPT_NAME: "transactions-v2.js",
+        K6_SCRIPT_NAME: "portfolio/transactions/transactions-v2.js",
+        K6_ACCOUNTS_FILE: "/private/fixtures/accounts.json",
         K6_PARAMS_JSON: JSON.stringify(params),
         BASE_URL: template.baseUrl,
         LOADTEST_ID: "stress-workflow-test",
@@ -687,7 +688,8 @@ test("Actions forwards MODE=stress and all five saved presets initialize success
     const args = JSON.parse(result.stdout);
     assert.ok(args.includes("MODE=stress"));
     assert.ok(args.includes("testid=stress-workflow-test"));
-    assert.equal(args.at(-1), "transactions-v2.js");
+    assert.ok(args.includes("ACCOUNTS_FILE=/private/fixtures/accounts.json"));
+    assert.equal(args.at(-1), "portfolio/transactions/transactions-v2.js");
     const f = await fixture({}, () => {}, params, "v2");
     assert.equal(f.build().options.scenarios.transactions.rate, rps * 60);
   }

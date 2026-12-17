@@ -16,7 +16,7 @@ if (![targetRps, vus].every((value) => Number.isSafeInteger(value) && value > 0)
 // LEAGUE_FIXTURE_FILE is a private runner file: { "users": [{ "accessToken": "..." }] }.
 let tokens;
 try {
-  const fixture = JSON.parse(open(__ENV.LEAGUE_FIXTURE_FILE || './accounts-league.json'));
+  const fixture = JSON.parse(open(__ENV.LEAGUE_FIXTURE_FILE || '../accounts-league.json'));
   tokens = fixture.users.slice(0, vus).map((user) => user.accessToken);
 } catch (_) {
   throw new Error(

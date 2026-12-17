@@ -7,7 +7,7 @@ const scripts = [
   'league-rankings-load.js',
   'league-follow-summary-load.js',
   'league-investor-details-load.js',
-  'news/content-search-load.js',
+  '../news/content-search-load.js',
 ];
 
 function loadScript(file, env = {}) {
@@ -278,11 +278,11 @@ test('investor details: the last planned request runs and an extra boundary iter
 test('content search: a keyword is required and query parameters are encoded', () => {
   for (const QUERY of [undefined, '', '   ', '가'.repeat(101)]) {
     assert.throws(
-      () => loadScript('news/content-search-load.js', { QUERY }),
+      () => loadScript('../news/content-search-load.js', { QUERY }),
       /Set QUERY/,
     );
   }
-  const script = loadScript('news/content-search-load.js', {
+  const script = loadScript('../news/content-search-load.js', {
     QUERY: '  금리 & 경제  ',
   });
   script.setup();
@@ -298,7 +298,7 @@ test('content search: a keyword is required and query parameters are encoded', (
 });
 
 test('content search: duration and maximum VUs are configurable', () => {
-  const script = loadScript('news/content-search-load.js', {
+  const script = loadScript('../news/content-search-load.js', {
     RPS: '10',
     VUS: '5',
     MAX_VUS: '10',
@@ -320,14 +320,14 @@ test('content search: invalid pagination and malformed items stop the preflight'
     { totalPages: 2 },
     { items: [{ id: 0, kind: 'NEWS' }] },
   ]) {
-    const script = loadScript('news/content-search-load.js');
+    const script = loadScript('../news/content-search-load.js');
     Object.assign(script.body, changes);
     assert.throws(() => script.setup(), /Preflight failed/);
   }
 });
 
 test('content search: the last planned request runs and an extra boundary iteration sends no HTTP request', () => {
-  const script = loadScript('news/content-search-load.js');
+  const script = loadScript('../news/content-search-load.js');
   script.setup();
   script.execution.scenario.iterationInTest = 29999;
   script.run();

@@ -4,7 +4,7 @@ import { check } from 'k6';
 import exec from 'k6/execution';
 import { Counter, Rate, Trend } from 'k6/metrics';
 
-// loadtest 폴더에서 실행: k6 run -e BASE_URL=https://개발서버 -e RPS=1 -e DURATION=30s portfolio-analysis-v2-rps.js
+// loadtest 폴더에서 실행: k6 run -e BASE_URL=https://개발서버 -e RPS=1 -e DURATION=30s portfolio/analysis/portfolio-analysis-v2-rps.js
 // CASE/API_MODE는 기록용이다. DB 준비 상태와 서버의 AI 연결은 별도로 맞춘다.
 // 워밍업 회원은 본 측정에서 제외한다. 각 분석 요청에는 서로 다른 회원을 사용한다.
 // 한 번의 로컬 k6 실행용이다. 회원 부족 시 반복 사용하지 않고 실행 전에 중단한다.
@@ -35,7 +35,7 @@ if (!['B1', 'B2', 'B3', 'B4'].includes(CASE) || !['real', 'fake'].includes(API_M
 
 let accountData;
 try {
-  accountData = JSON.parse(open(__ENV.ACCOUNTS_FILE || './accounts.json'));
+  accountData = JSON.parse(open(__ENV.ACCOUNTS_FILE || '../../accounts.json'));
 } catch (_) {
   throw new Error('계정 JSON 파일을 준비하고 형식을 확인하세요.');
 }

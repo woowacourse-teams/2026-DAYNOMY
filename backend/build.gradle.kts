@@ -89,12 +89,14 @@ tasks.register<JavaExec>("portfolioLoadtest") {
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass.set("org.grit.daynomy.loadtest.PortfolioLoadtestTool")
+    systemProperty("daynomy.loadtest.local", rootProject.file("../loadtest/.local").absolutePath)
 }
 
 tasks.register<JavaExec>("portfolio1000Loadtest") {
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass.set("org.grit.daynomy.loadtest.Portfolio1000LoadtestTool")
+    systemProperty("daynomy.loadtest.local", rootProject.file("../loadtest/.local").absolutePath)
     maxHeapSize = "512m"
 }
 

@@ -104,7 +104,7 @@ CodeDeploy는 중지 상태만 확인했으며 부팅 시 자동 시작 설정�
 - Nginx 관측 응답 p95 6.48ms, p99 13.37ms. 운영 수치가 아니다.
 - 외부 수집·이메일 등 다른 배치와 운영 데이터 전체는 이 시험에 포함하지 않았다.
 
-집계·환경·전환 시각: `../loadtest/results/bluegreen-handoff-20261124/`.
+집계·환경·전환 시각: `../../loadtest/experiments/deployment/results/bluegreen-handoff-20261124/`.
 원시 요청·메모리·앱 로그는 개인 로컬 `.local/bluegreen-handoff-02/`에 보존한다.
 
 두 backend unit은 모두 부팅 대상으로 등록하지만 ExecCondition이 활성 슬롯만 기동한다.
@@ -156,7 +156,7 @@ root 소유의 `/usr/local/libexec/daynomy/deploy_backend.py --prepare-slot`이 
 
 ### 후속 검증 결과
 
-요약 원본: [validation.json](../loadtest/results/bluegreen-shared-state-20261124/validation.json).
+요약 원본: [validation.json](../../loadtest/experiments/deployment/results/bluegreen-shared-state-20261124/validation.json).
 
 - 최종 전체 `spotlessCheck test bootJar` 통과: 2274개, 실패 0개, 오류 0개, 기존 조건부 5개 건너뜀.
 - 운영 Python 환경의 배포·초기 설치·롤백·준비 상태·작업 종료 검사 23개 통과.

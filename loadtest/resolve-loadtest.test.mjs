@@ -57,7 +57,7 @@ test('read scenarios receive automatic VU sizing and external warmup', () => {
     profile: '100 RPS (초당 100건)',
   });
   assert.equal(resolved.LOAD_ADAPTER, 'k6');
-  assert.equal(resolved.K6_SCRIPT, 'loadtest/league-rankings-load.js');
+  assert.equal(resolved.K6_SCRIPT, 'loadtest/league/league-rankings-load.js');
   assert.equal(resolved.LOAD_WARMUP, 'true');
   assert.deepEqual(JSON.parse(resolved.K6_PARAMS_JSON), {
     RPS: 100,

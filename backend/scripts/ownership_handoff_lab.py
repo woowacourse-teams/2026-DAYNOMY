@@ -42,7 +42,10 @@ p=Path('/deploy-state'); (p/'active-slot').write_text('blue\\n'); (p/'jobs.lock'
                      '--pid', 'container:' + self.app, '-v', self.volume + ':/deploy-state',
                      'nginx:1.28-alpine', 'nginx', '-c', '/deploy-state/nginx.conf', '-g', 'daemon off;')
         self.control("import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8090/api/news?page=1&size=1'); assert r.headers['X-Daynomy-Slot']=='blue'")
-        probe = Path(__file__).resolve().parents[1] / 'loadtest/deployment-availability.js'
+        probe = (
+            Path(__file__).resolve().parents[2]
+            / 'loadtest/experiments/deployment/deployment-availability.js'
+        )
         self.probe_log = (self.output/'route-k6.log').open('w')
         self.process = subprocess.Popen([
             'docker','run','--rm','--name',self.probe,'--network','container:'+self.app,

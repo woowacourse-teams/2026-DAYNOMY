@@ -56,7 +56,7 @@ k6 run -e BASE_URL=https://dev.example.invalid -e QUERY=금리 \
 실제 서버 호출 없이 검색 스크립트의 입력·응답 검사와 실행 설정, Actions 연동을 확인한다.
 
 ```bash
-node --test loadtest/league-load.test.mjs
+node --test loadtest/league/league-load.test.mjs
 node --test loadtest/k6-dev-workflow.test.mjs
 ```
 

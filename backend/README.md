@@ -174,7 +174,7 @@ http://localhost:8080/login/oauth2/code/google
 | [backend-dev-cd.yml](../.github/workflows/backend-dev-cd.yml) | 지정 경로가 변경된 `dev` push 또는 수동 실행. 개발 빌드·테스트·배포와 명시적인 점검 작업 |
 | [backend-cd.yml](../.github/workflows/backend-cd.yml) | 지정 경로가 변경된 `main` push 또는 수동 실행으로 운영 배포. 이 워크플로 자체를 바꾸는 `main` 대상 PR에서는 빌드 검증 |
 
-개발 CD의 `verify_only`, 메모리 실험, 기존 릴리스 작업은 일반 신규 빌드·배포와 별도 경로입니다. 개발 CD는 `backend/docs/**`, `backend/scripts/**`, `backend/loadtest/**`를 push 경로에서 제외하지만 `backend/README.md`는 제외하지 않습니다. 운영 CD의 push 경로에는 `backend/**`가 포함됩니다.
+개발 CD의 `verify_only`, 메모리 실험, 기존 릴리스 작업은 일반 신규 빌드·배포와 별도 경로입니다. 개발 CD는 `backend/docs/**`와 `backend/scripts/**`를 push 경로에서 제외합니다. [루트 부하 테스트](../loadtest/README.md)는 push 대상 경로에 포함되지 않으며, `backend/README.md` 변경은 배포를 시작합니다. 운영 CD의 push 경로에는 `backend/**`가 포함됩니다.
 
 배포 절차와 실험 기록은 다음 문서를 용도에 맞게 확인합니다.
 
