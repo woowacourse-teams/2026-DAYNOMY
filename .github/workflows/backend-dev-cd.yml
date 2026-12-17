@@ -23,6 +23,7 @@ on:
           - switch
           - repair-proxy
           - install-retirement
+          - restore-host-swap
         default: none
       release_trial_counter:
         description: Numeric suffix for immutable same-release switching trials
@@ -371,6 +372,13 @@ jobs:
           if not pid.isdigit() or pid=='0':
               raise RuntimeError('Active development JVM is stopped')
           print(json.dumps({'active_slot':slot,'active_service':service,'pid':pid}))
+          for name in ('retirement.json','last-retirement.json','last-deployment.json'):
+              path=owner.parent/name
+              try:
+                  record=json.loads(path.read_text())
+              except FileNotFoundError:
+                  continue
+              print(json.dumps({name:{key:record[key] for key in ('slot','active','pid','phase','outcome','drain_confirmed','retirement_pending','timestamp_ms') if key in record}}))
           print(json.dumps({'disk_free_bytes':shutil.disk_usage('/').free,'swaps':P('/proc/swaps').read_text()}))
           print(call('systemctl','show',service,'-p','MemoryCurrent','-p','MemoryMax','-p','MemorySwapMax','-p','FragmentPath','-p','DropInPaths','-p','TimeoutStopUSec').stdout)
           procs=[]
