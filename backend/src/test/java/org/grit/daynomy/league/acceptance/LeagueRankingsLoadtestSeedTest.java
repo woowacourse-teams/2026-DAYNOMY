@@ -107,7 +107,7 @@ class LeagueRankingsLoadtestSeedTest extends SharedDatabaseTest {
         VALUES ('GOOGLE', 'existing-user', 'existing@example.invalid', 'existing', 'USER', 'ACTIVE', now(), now())
         """);
     sql =
-        Files.readString(Path.of("loadtest/sql/seed-league-rankings.sql"))
+        Files.readString(Path.of("../loadtest/league/sql/seed-league-rankings.sql"))
             .replace(
                 "-- UPDATE lt601_config SET week_start = DATE '2026-10-19';",
                 "UPDATE lt601_config SET week_start = DATE '" + week + "';");
@@ -595,7 +595,7 @@ class LeagueRankingsLoadtestSeedTest extends SharedDatabaseTest {
 
   @Test
   void refusesUserApiSeedOutsideDevelopmentDatabase() throws Exception {
-    sql = Files.readString(Path.of("loadtest/sql/seed-league-user-apis.sql"));
+    sql = Files.readString(Path.of("../loadtest/league/sql/seed-league-user-apis.sql"));
     assertThatThrownBy(this::seed).isInstanceOf(SQLException.class).hasMessageContaining("개발 DB");
     assertThat(count("members")).isEqualTo(1);
   }
@@ -610,7 +610,7 @@ class LeagueRankingsLoadtestSeedTest extends SharedDatabaseTest {
 
   private void prepareUserApiSeed() throws Exception {
     sql =
-        Files.readString(Path.of("loadtest/sql/seed-league-user-apis.sql"))
+        Files.readString(Path.of("../loadtest/league/sql/seed-league-user-apis.sql"))
             .replace(
                 "'daynomy_dev'::text AS expected_database", "'test'::text AS expected_database")
             .replace(
@@ -648,7 +648,7 @@ class LeagueRankingsLoadtestSeedTest extends SharedDatabaseTest {
     // 본 측정 조건을 유지하고 사전 조회의 주차만 격리 DB의 테스트 주차로 고정한다.
     Files.writeString(
         script,
-        Files.readString(Path.of("../loadtest/league-rankings-load.js"))
+        Files.readString(Path.of("../loadtest/league/league-rankings-load.js"))
             .replace(
                 "function request(phase, weekStart)",
                 "function request(phase, weekStart = '" + week + "')"));
@@ -732,7 +732,7 @@ class LeagueRankingsLoadtestSeedTest extends SharedDatabaseTest {
                       "RPS=100",
                       "-e",
                       "VUS=50",
-                      Path.of("../loadtest/league-investor-details-load.js")
+                      Path.of("../loadtest/league/league-investor-details-load.js")
                           .toAbsolutePath()
                           .toString())
                   .redirectErrorStream(true)

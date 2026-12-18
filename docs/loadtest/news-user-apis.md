@@ -90,5 +90,5 @@ node --test \
   loadtest/news/k6-news-workflow.test.mjs \
   loadtest/news/news-load.test.mjs \
   loadtest/news/news-user-api-load.test.mjs \
-  loadtest/league-load.test.mjs
+  loadtest/league/league-load.test.mjs
 ```

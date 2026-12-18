@@ -14,10 +14,10 @@ Actions는 DB 복원이나 토큰 발급을 하지 않는다. `run-loadtest.py`,
 | `support/report.js` | 전체·그룹별·계정별 지표와 결과 JSON |
 | `support/stress-verification.js` | 스트레스 모드의 실행 전 상태 보관·실행 후 거래 이력과 수량 검증 |
 | `params/stress-v2-*rps.json` | 10·20·50·100·200 RPS 저장 프리셋과 회귀 검증 자료 |
-| `sql/seed-portfolios.sql` | 초기 데이터 직접 적재 |
+| [seed-portfolios.sql](../sql/seed-portfolios.sql) | 초기 데이터 직접 적재 |
 | `tests/transactions.test.mjs` | 통신 없는 k6 시나리오 회귀 검증 |
 
-토큰·복원 준비 도구는 `src/test/java/org/grit/daynomy/loadtest/PortfolioLoadtestTool.java`에 있다.
+토큰·복원 준비 도구는 [PortfolioLoadtestTool.java](../../../backend/src/test/java/org/grit/daynomy/loadtest/PortfolioLoadtestTool.java)에 있다.
 필요할 때 `portfolioLoadtest` Gradle 작업으로 별도 실행한다. 앱 JAR과 Actions 실행 경로에 포함되지 않는다.
 
 ## 이미 준비한 데이터
@@ -50,7 +50,7 @@ Actions는 DB 복원이나 토큰 발급을 하지 않는다. `run-loadtest.py`,
 LOADTEST_ENVIRONMENT=dev ./gradlew -q portfolioLoadtest --args="capture --env-file /absolute/path/to/dev.env --namespace lt496-20261016 --base-url https://dev.daynomy.com"
 ```
 
-SQL 적재 직후, **첫 측정 전에** 53명의 초기 상태를 `loadtest/.local/baseline.json`에 보관한다. 이미 있으면 덮어쓰지 않는다.
+프로젝트 루트 기준으로, SQL 적재 직후 **첫 측정 전에** 53명의 초기 상태를 `loadtest/.local/baseline.json`에 보관한다. 이미 있으면 덮어쓰지 않는다.
 이 파일은 다음 준비에도 필요하므로 같은 머신·체크아웃에서 비공개로 보관한다. 측정 후 상태를 새 원본으로 덮어쓰지 않는다.
 
 ### 2. 매 실행 전 원본 복원·토큰 발급
@@ -138,11 +138,11 @@ gzip -c loadtest/.local/accounts.json | base64 > accounts.secret
 
 ### 3. 토큰 파일을 Actions에 전달
 
-기존 분석 테스트와 같은 gzip+Base64 전달 방식을 사용하되, 분석용 Secret은 덮어쓰지 않는다.
+체크아웃의 `backend/`에서 계정 파일을 gzip+Base64로 변환한다. 독립 tool.jar 출력은 바로 위의 명령을 사용한다.
 
 ```bash
 umask 077
-gzip -c loadtest/.local/accounts.json | base64 > loadtest/.local/accounts.secret
+gzip -c ../loadtest/.local/accounts.json | base64 > ../loadtest/.local/accounts.secret
 ```
 
 GitHub `Settings → Environments → development → Environment secrets`에서
@@ -185,7 +185,7 @@ RPS는 분당 정수·예정 요청 수도 정수여야 한다. 일반 모드는
 
 ## 50개 계정으로 높은 RPS 시험
 
-script는 기존 `backend/loadtest/transactions-v2.js`를 그대로 사용한다. `MODE: "stress"`를 추가하면
+거래 V2 진입점은 `loadtest/portfolio/transactions/transactions-v2.js`다. `MODE: "stress"`를 추가하면
 측정 회원 50명·워밍업 회원 3명을 유지하면서 같은 계정에 여러 거래를 동시에 보낼 수 있다.
 계정별 요청이 순차 완료된다고 가정하는 일반 모드와 다른 부하이며, 결과에는 `workload=stress_hot_accounts`를 표시한다.
 이 시험은 50개 포트폴리오에 거래가 집중되는 조건이다. 결과를 서로 다른 수천 명의 처리량으로 해석하지 않는다.
@@ -261,8 +261,8 @@ Grafana는 `testid`, `version`, `trade_date`, `rps`, `profile`, `phase`로 구�
 ## 코드 검증 — dev 요청 없음
 
 ```bash
-node --experimental-vm-modules --test loadtest/tests/transactions.test.mjs
-./gradlew spotlessCheck test
+node --experimental-vm-modules --test loadtest/portfolio/transactions/tests/transactions.test.mjs
+(cd backend && ./gradlew spotlessCheck test)
 ```
 
 Node 테스트는 HTTP mock, Java 도구·복원 테스트는 격리 PostgreSQL Testcontainers를 사용한다. Backend CI에 연결하며 실제 dev 부하는 CI에서 자동 수행하지 않는다.

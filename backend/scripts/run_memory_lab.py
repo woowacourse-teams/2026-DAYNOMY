@@ -53,8 +53,13 @@ def main():
     nginx = prefix + '-nginx'
     from ownership_handoff_lab import HandoffLab
     handoff = HandoffLab(command, prefix, app, nginx, volume, output) if args.ownership_handoff else None
-    loadtest = Path(__file__).resolve().parents[1] / 'loadtest'
-    probe = loadtest / ('memory-portfolio.js' if args.workload == 'portfolio' else 'deployment-availability.js')
+    experiments = Path(__file__).resolve().parents[2] / 'loadtest/experiments'
+    memory_assets = experiments / 'memory'
+    probe = (
+        memory_assets / 'memory-portfolio.js'
+        if args.workload == 'portfolio'
+        else experiments / 'deployment/deployment-availability.js'
+    )
     flags = ['-XX:MaxRAM=1846m', '-XX:ActiveProcessorCount=2']
     disabled = [
         'news.generation.economy', 'news.generation.korea', 'news.generation.us',
@@ -198,7 +203,7 @@ def main():
                     raise RuntimeError(f'{case}: readiness failed; see local app.log')
                 startup = round(time.monotonic() - started, 2)
                 # This database exists only on the internal lab network.
-                seed = (loadtest / 'sql/seed-memory-lab.sql').read_text() if args.workload == 'portfolio' else """
+                seed = (memory_assets / 'sql/seed-memory-lab.sql').read_text() if args.workload == 'portfolio' else """
 INSERT INTO news(title,content,sources,image_source,category,status,published_at,created_at,updated_at)
 SELECT 'Memory lab ' || n, repeat('synthetic content ', 100), '[]'::jsonb, '{}'::jsonb,
        'STOCK', 'PUBLISHED', now(), now(), now()

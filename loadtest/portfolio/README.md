@@ -31,7 +31,7 @@ LOADTEST_ENVIRONMENT=dev ./gradlew -q portfolio1000Loadtest --args="tokens --env
 `capture`는 첫 시험 전에 한 번만 실행한다. 원본이 이미 있거나 거래·보유 건수가 시드와 다르면 거절한다.
 이력·스냅샷은 테이블별 JSONL gzip으로 스트리밍하여 원본 전체를 힙에 올리지 않는다.
 
-생성 파일:
+Gradle 작업이 생성하는 파일은 저장소 루트 기준으로 다음 위치에 있다.
 
 - `loadtest/.local/lt1000-20261029-baseline/`: 원본 행·대상·스키마·참조 데이터 해시. 이후 복원에 필요하다.
 - `loadtest/.local/accounts-1000.json`: 1,003명의 JWT와 실제 보유·거래 입력·조회 기간. 파일 권한 `0600`.
@@ -89,7 +89,7 @@ gh auth login --hostname github.com --web
 
 ```bash
 python3 ../loadtest/portfolio/register-secrets.py \
-  loadtest/.local/accounts-1000.json \
+  ../loadtest/.local/accounts-1000.json \
   --repo woowacourse-teams/2026-DAYNOMY \
   --environment development
 ```

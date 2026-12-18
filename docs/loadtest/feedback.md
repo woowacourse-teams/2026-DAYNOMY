@@ -52,5 +52,5 @@ WHERE page_path LIKE :page_path_prefix || '%';
 실제 HTTP 요청과 DB 쓰기 없이 실행한다.
 
 ```bash
-node --test loadtest/feedback-load.test.mjs
+node --test loadtest/feedback/feedback-load.test.mjs
 ```

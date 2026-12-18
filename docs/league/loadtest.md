@@ -65,7 +65,7 @@
 
 ## DBeaver 적재
 
-[seed-league-user-apis.sql](../../backend/loadtest/sql/seed-league-user-apis.sql)을 사용한다. 이미 적재를 확인했다면 재실행하지 않는다.
+[seed-league-user-apis.sql](../../loadtest/league/sql/seed-league-user-apis.sql)을 사용한다. 이미 적재를 확인했다면 재실행하지 않는다.
 
 1. 활성 DB가 `daynomy_dev`인지 확인한다.
 2. 현재 주차의 7일 달력과 수집된 거래일마다 양수 종가가 있는 국내 상장 종목 20개 이상을 준비한다.
@@ -120,16 +120,16 @@ RPS와 VUS는 한국어 설명이 표시된 프로필로 정해진다. 목록에
 ```bash
 # 순위
 k6 run -e BASE_URL=https://dev.example.invalid \
-  -e RPS=100 -e VUS=50 loadtest/league-rankings-load.js
+  -e RPS=100 -e VUS=50 loadtest/league/league-rankings-load.js
 
 # 공개 투자자 상세
 k6 run -e BASE_URL=https://dev.example.invalid -e PUBLIC_ID=replace-with-public-id \
-  -e RPS=100 -e VUS=50 loadtest/league-investor-details-load.js
+  -e RPS=100 -e VUS=50 loadtest/league/league-investor-details-load.js
 
 # 팔로잉 요약
 k6 run -e BASE_URL=https://dev.example.invalid \
   -e LEAGUE_FIXTURE_FILE=/private/path/accounts-league.json \
-  -e RPS=100 -e VUS=50 loadtest/league-follow-summary-load.js
+  -e RPS=100 -e VUS=50 loadtest/league/league-follow-summary-load.js
 ```
 
 인증 파일 형식: `{ "users": [{ "accessToken": "<유효 토큰>" }] }`. 앞에서 최대 `VUS`명을 사용한다. 파일은 Git에 포함하지 않고 토큰을 명령행·Actions params에 넣지 않는다. 토큰은 사전 조회와 본 측정 동안 유효해야 한다.
@@ -151,7 +151,7 @@ k6 run -e BASE_URL=https://dev.example.invalid \
 실제 서버 호출 없이 스크립트 검증:
 
 ```bash
-node --test loadtest/league-load.test.mjs
+node --test loadtest/league/league-load.test.mjs
 node --test loadtest/k6-dev-workflow.test.mjs
 ```
 

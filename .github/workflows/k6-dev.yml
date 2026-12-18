@@ -122,54 +122,41 @@ jobs:
         run: |
           set -Eeuo pipefail
           umask 077
+          if [[ ! "$K6_SCRIPT" =~ ^loadtest/[A-Za-z0-9._/-]+\.js$ || "$K6_SCRIPT" == *..* || ! -f "$K6_SCRIPT" ]]; then
+            echo "Choose an existing .js file under loadtest/."
+            exit 1
+          fi
+          workdir="$GITHUB_WORKSPACE/loadtest"
+          script_name="${K6_SCRIPT#loadtest/}"
           portfolio=false
           portfolio1000=false
-          if [[ "${LOAD_FIXTURE_KIND:-}" == portfolio53 || "$K6_SCRIPT" == backend/loadtest/transactions-v1.js || "$K6_SCRIPT" == backend/loadtest/transactions-v2.js ]]; then
+          accounts_file=
+          if [[ "${LOAD_FIXTURE_KIND:-}" == portfolio53 ]]; then
             portfolio=true
-            workdir="$GITHUB_WORKSPACE/backend/loadtest"
-            script_name="${K6_SCRIPT#backend/loadtest/}"
-            mkdir -p "$workdir/.local"
-            accounts_file="$workdir/.local/accounts.json"
             if [[ -z "$PORTFOLIO_ACCOUNTS_JSON_GZ_BASE64" ]]; then
               echo "Prepare the 53 transaction accounts in PORTFOLIO_ACCOUNTS_JSON_GZ_BASE64."
               exit 1
             fi
+            accounts_file=$(mktemp "${RUNNER_TEMP:?}/portfolio-transactions-XXXXXX")
             trap 'rm -f "$accounts_file"' EXIT
             printf '%s' "$PORTFOLIO_ACCOUNTS_JSON_GZ_BASE64" | base64 --decode | gzip --decompress > "$accounts_file"
-          elif [[ "${LOAD_FIXTURE_KIND:-}" == portfolio1000 || "$K6_SCRIPT" =~ ^loadtest/portfolio/api/(get-portfolio|calculate|transactions-v2|performance)\.js$ ]]; then
-            portfolio1000=true
-            workdir="$GITHUB_WORKSPACE/loadtest"
-            script_name="${K6_SCRIPT#loadtest/}"
+            export K6_ACCOUNTS_FILE="$accounts_file"
+          elif [[ "${LOAD_FIXTURE_KIND:-}" == portfolio1000 || "${LOAD_FIXTURE_KIND:-}" == analysis ]]; then
             if [[ -z "$K6_ACCOUNTS_JSON_GZ_BASE64" ]]; then
               echo "Set K6_ACCOUNTS_JSON_GZ_BASE64 in the development environment secrets."
               exit 1
             fi
-            accounts_file="$(mktemp "$RUNNER_TEMP/portfolio-1000.XXXXXX")"
+            accounts_file=$(mktemp "${RUNNER_TEMP:?}/portfolio-fixture-XXXXXX")
             trap 'rm -f "$accounts_file"' EXIT
-            python3 "$GITHUB_WORKSPACE/loadtest/portfolio/support/decode-accounts.py" "$accounts_file"
-            export K6_GENERATED_ACCOUNTS_FILE="$accounts_file"
-          else
-            if [[ ! "$K6_SCRIPT" =~ ^loadtest/[A-Za-z0-9._/-]+\.js$ || "$K6_SCRIPT" == *..* || ! -f "$K6_SCRIPT" ]]; then
-              echo "Choose an existing .js file under loadtest/, or a transaction V1/V2 entry."
-              exit 1
-            fi
-            workdir="$GITHUB_WORKSPACE/loadtest"
-            script_name="${K6_SCRIPT#loadtest/}"
-            if [[ "${LOAD_FIXTURE_KIND:-}" == analysis || "$script_name" == portfolio-analysis-*.js ]]; then
-              if [[ -z "$K6_ACCOUNTS_JSON_GZ_BASE64" ]]; then
-                echo "Set K6_ACCOUNTS_JSON_GZ_BASE64 in the development environment secrets."
-                exit 1
-              fi
-              accounts_file="$workdir/accounts.json"
-              trap 'rm -f "$accounts_file"' EXIT
-              python3 "$GITHUB_WORKSPACE/loadtest/portfolio/support/decode-accounts.py" "$accounts_file"
+            python3 "$workdir/portfolio/support/decode-accounts.py" "$accounts_file"
+            if [[ "$LOAD_FIXTURE_KIND" == portfolio1000 ]]; then
+              portfolio1000=true
+              export K6_GENERATED_ACCOUNTS_FILE="$accounts_file"
+            else
+              export K6_ACCOUNTS_FILE="$accounts_file"
             fi
           fi
           unset K6_ACCOUNTS_JSON_GZ_BASE64 PORTFOLIO_ACCOUNTS_JSON_GZ_BASE64 K6_ACCOUNTS_JSON_GZ_BASE64_MANIFEST K6_ACCOUNTS_JSON_GZ_BASE64_PART_02 K6_ACCOUNTS_JSON_GZ_BASE64_PART_03 K6_ACCOUNTS_JSON_GZ_BASE64_PART_04 K6_ACCOUNTS_JSON_GZ_BASE64_PART_05 K6_ACCOUNTS_JSON_GZ_BASE64_PART_06 K6_ACCOUNTS_JSON_GZ_BASE64_PART_07 K6_ACCOUNTS_JSON_GZ_BASE64_PART_08 K6_ACCOUNTS_JSON_GZ_BASE64_PART_09 K6_ACCOUNTS_JSON_GZ_BASE64_PART_10 K6_ACCOUNTS_JSON_GZ_BASE64_PART_11 K6_ACCOUNTS_JSON_GZ_BASE64_PART_12 K6_ACCOUNTS_JSON_GZ_BASE64_PART_13 K6_ACCOUNTS_JSON_GZ_BASE64_PART_14 K6_ACCOUNTS_JSON_GZ_BASE64_PART_15 K6_ACCOUNTS_JSON_GZ_BASE64_PART_16
-          if [[ ! -f "$workdir/$script_name" ]]; then
-            echo "Selected script does not exist on this branch."
-            exit 1
-          fi
           if [[ -z "$BASE_URL" ]]; then
             echo "Set DEV_BASE_URL in the development environment variables."
             exit 1
@@ -209,9 +196,11 @@ jobs:
                          "VUS", "REQUEST_TIMEOUT_SECONDS", "TARGET_P95_MS", "RUN"}
               if set(params) - allowed or not params.get("REFERENCE_DATE"):
                   raise SystemExit("Use REFERENCE_DATE and scalar RPS/DURATION params. ACTION/RPS_STEPS are no longer supported.")
-              params["ACCOUNTS_FILE"] = "./.local/accounts.json"
-          elif os.environ.get("PORTFOLIO_1000_TEST") != "true" and os.path.isfile("accounts.json"):
-              params["ACCOUNTS_FILE"] = "./accounts.json"
+          if os.environ.get("K6_ACCOUNTS_FILE"):
+              params["ACCOUNTS_FILE"] = os.environ["K6_ACCOUNTS_FILE"]
+          for key in ("AUTH_ACCOUNTS_FILE", "MEMBER_ACCOUNTS_FILE"):
+              if isinstance(params.get(key), str) and params[key]:
+                  params[key] = os.path.abspath(params[key])
           params["BASE_URL"] = os.environ["BASE_URL"]
 
           warmup_enabled = os.environ.get("LOAD_WARMUP") == "true"
@@ -276,7 +265,7 @@ jobs:
           import os
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as output:
               output.write("| Version | Workload | Trade date | RPS | Success / planned | p95 (ms) | Result | Integrity |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n")
-              for path in sorted(glob.glob("backend/loadtest/result-transactions-*.json")):
+              for path in sorted(glob.glob("loadtest/result-transactions-*.json")):
                   report = json.load(open(path))
                   output.write(f"| {report['version']} | {report.get('workload', 'sequential_accounts')} | {report['tradeDate']} | {report['rps']} | "
                                f"{report['successful']} / {report['expected']} | {report['latency'].get('p(95)', 'n/a')} | {report['outcome']} | {report.get('integrity', {}).get('status', 'n/a')} |\n")
@@ -300,8 +289,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: k6-results-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            loadtest/result-*.json
-            backend/loadtest/result-*.json
+          path: loadtest/result-*.json
           if-no-files-found: ignore
           retention-days: 14
