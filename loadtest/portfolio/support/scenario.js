@@ -58,7 +58,7 @@ export function createPortfolio1000Scenario(operation) {
   const accounts = new SharedArray("portfolio-1000-accounts", () => {
     try {
       const parsed = JSON.parse(
-        open(__ENV.ACCOUNTS_FILE || "../.local/accounts-1000.json"),
+        open(__ENV.ACCOUNTS_FILE || "../../.local/accounts-1000.json"),
       );
       require(Array.isArray(parsed), "Account file must be an array");
       return parsed.sort((a, b) => a.testNumber - b.testNumber);

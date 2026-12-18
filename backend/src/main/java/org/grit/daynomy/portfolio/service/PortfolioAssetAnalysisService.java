@@ -31,14 +31,15 @@ import org.springframework.stereotype.Service;
 @Slf4j
 @Service
 public class PortfolioAssetAnalysisService {
-  static final String ANALYSIS_VERSION = "asset-v9-initial-90-days";
+  static final String ANALYSIS_VERSION = "asset-v10-event-status";
   private final PortfolioAssetAnalysisRepository repository;
   private final PortfolioAnalysisAiClient ai;
   private final String model;
+  private final PortfolioGroundedInputService groundedInputs;
   private final Duration ttl;
   private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
 
-  // 모델과 분석 버전은 이 서비스 인스턴스에서 고정이므로 종목명으로 진행 중 작업을 구분한다.
+  // 입력 버전이 달라지면 같은 종목도 이전 요청의 결과를 기다리지 않는다.
   private final Map<String, CompletableFuture<AssetImpactResult>> inFlight = new HashMap<>();
   private final Duration waitTimeout;
 
@@ -47,8 +48,17 @@ public class PortfolioAssetAnalysisService {
       PortfolioAssetAnalysisRepository repository,
       PortfolioAnalysisAiClient ai,
       @Value("${portfolio.analysis.model:gpt-5.4-mini}") String model,
-      @Value("${portfolio.analysis.cache-ttl:30m}") Duration ttl) {
-    this(repository, ai, model, ttl, Duration.ofMinutes(4));
+      @Value("${portfolio.analysis.cache-ttl:30m}") Duration ttl,
+      PortfolioGroundedInputService groundedInputs) {
+    this(repository, ai, model, ttl, Duration.ofMinutes(4), groundedInputs);
+  }
+
+  public PortfolioAssetAnalysisService(
+      PortfolioAssetAnalysisRepository repository,
+      PortfolioAnalysisAiClient ai,
+      String model,
+      Duration ttl) {
+    this(repository, ai, model, ttl, Duration.ofMinutes(4), null);
   }
 
   PortfolioAssetAnalysisService(
@@ -57,23 +67,31 @@ public class PortfolioAssetAnalysisService {
       String model,
       Duration ttl,
       Duration waitTimeout) {
+    this(repository, ai, model, ttl, waitTimeout, null);
+  }
+
+  private PortfolioAssetAnalysisService(
+      PortfolioAssetAnalysisRepository repository,
+      PortfolioAnalysisAiClient ai,
+      String model,
+      Duration ttl,
+      Duration waitTimeout,
+      PortfolioGroundedInputService groundedInputs) {
     this.waitTimeout = waitTimeout;
-    if (ttl.isZero() || ttl.isNegative()) {
+    if (ttl.isZero() || ttl.isNegative())
       throw new IllegalArgumentException("종목 분석 유효기간은 0보다 커야 합니다.");
-    }
     this.repository = repository;
     this.ai = ai;
     this.model = model;
     this.ttl = ttl;
+    this.groundedInputs = groundedInputs;
   }
 
   // 신규 검색 없이 현재 모델·버전의 유효한 공통 분석만 선별 신호로 사용한다.
   public Map<String, org.grit.daynomy.market.domain.asset.ImpactLevel> cachedImpactLevels(
       List<String> assetNames) {
-    return repository
-        .findAllByAssetNameInAndAnalysisVersionAndModelAndExpiresAtAfter(
-            assetNames, ANALYSIS_VERSION, model, Instant.now())
-        .stream()
+    var targets = prepare(assetNames.stream().map(PortfolioAnalysisTarget::new).toList());
+    return cached(targets).stream()
         .filter(
             saved ->
                 saved.getSnapshot().direction() != null
@@ -85,7 +103,13 @@ public class PortfolioAssetAnalysisService {
   }
 
   // 외부 AI 호출 중 DB 트랜잭션을 유지하지 않는다.
-  public PortfolioAnalysisResult analyze(List<PortfolioAnalysisTarget> targets) {
+  public PortfolioAnalysisResult analyze(List<PortfolioAnalysisTarget> requested) {
+    var targets = groundedInputs == null ? requested : groundedInputs.prepareForAnalysis(requested);
+    var byName =
+        targets.stream()
+            .collect(java.util.stream.Collectors.toMap(PortfolioAnalysisTarget::assetName, t -> t));
+    if (targets.stream().anyMatch(t -> t.context() != null))
+      repository.deleteExpired(Instant.now());
     if (targets.isEmpty()) return new PortfolioAnalysisResult("", List.of(), List.of());
     long deadline = System.nanoTime() + waitTimeout.toNanos();
     var results = new HashMap<String, AssetImpactResult>();
@@ -96,13 +120,7 @@ public class PortfolioAssetAnalysisService {
     long sharedWaitNanos = 0;
     boolean completed = false;
     try {
-      repository
-          .findAllByAssetNameInAndAnalysisVersionAndModelAndExpiresAtAfter(
-              targets.stream().map(PortfolioAnalysisTarget::assetName).toList(),
-              ANALYSIS_VERSION,
-              model,
-              Instant.now())
-          .forEach(saved -> results.put(saved.getAssetName(), saved.getSnapshot()));
+      cached(targets).forEach(saved -> results.put(saved.getAssetName(), saved.getSnapshot()));
       cacheHitCount = results.size();
       var missing =
           targets.stream().filter(target -> !results.containsKey(target.assetName())).toList();
@@ -111,10 +129,10 @@ public class PortfolioAssetAnalysisService {
       // 등록만 잠그고 DB 조회, AI 호출, 결과 대기는 잠금 밖에서 수행한다.
       synchronized (inFlight) {
         for (var target : missing) {
-          var future = inFlight.get(target.assetName());
+          var future = inFlight.get(flightKey(target));
           if (future == null) {
             future = new CompletableFuture<>();
-            inFlight.put(target.assetName(), future);
+            inFlight.put(flightKey(target), future);
             owned.put(target.assetName(), future);
           }
           shared.put(target.assetName(), future);
@@ -124,27 +142,25 @@ public class PortfolioAssetAnalysisService {
       if (!owned.isEmpty()) {
         try {
           // 최초 조회 이후 다른 요청이 저장하고 진행 중 표시를 지웠을 수 있다.
-          repository
-              .findAllByAssetNameInAndAnalysisVersionAndModelAndExpiresAtAfter(
-                  List.copyOf(owned.keySet()), ANALYSIS_VERSION, model, Instant.now())
+          cached(owned.keySet().stream().map(byName::get).toList())
               .forEach(saved -> results.put(saved.getAssetName(), saved.getSnapshot()));
           var toAnalyze =
               owned.keySet().stream()
                   .filter(name -> !results.containsKey(name))
-                  .map(PortfolioAnalysisTarget::new)
+                  .map(byName::get)
                   .toList();
           cacheHitCount += owned.size() - toAnalyze.size();
           newAnalysisCount = toAnalyze.size();
           if (!toAnalyze.isEmpty()) {
+            Instant analyzedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
             var generated = ai.analyze(toAnalyze);
             freshSources.addAll(generated.sources());
-            Instant analyzedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
             for (var impact : generated.impacts()) {
               results.put(impact.assetName(), impact);
               if (impact.direction() != null
                   && impact.impactLevel() != null
                   && !impact.sources().isEmpty()) {
-                save(impact, analyzedAt);
+                save(impact, analyzedAt, version(byName.get(impact.assetName())));
               }
             }
           }
@@ -159,7 +175,7 @@ public class PortfolioAssetAnalysisService {
           throw exception;
         } finally {
           synchronized (inFlight) {
-            owned.forEach((name, future) -> inFlight.remove(name, future));
+            owned.forEach((name, future) -> inFlight.remove(flightKey(byName.get(name)), future));
           }
         }
       }
@@ -203,6 +219,38 @@ public class PortfolioAssetAnalysisService {
     }
   }
 
+  private List<PortfolioAnalysisTarget> prepare(List<PortfolioAnalysisTarget> targets) {
+    return groundedInputs == null ? targets : groundedInputs.prepare(targets);
+  }
+
+  private String version(PortfolioAnalysisTarget target) {
+    return target.context() == null ? ANALYSIS_VERSION : target.context().cacheVersion();
+  }
+
+  private String flightKey(PortfolioAnalysisTarget target) {
+    return version(target) + "\n" + target.assetName();
+  }
+
+  private List<org.grit.daynomy.portfolio.domain.PortfolioAssetAnalysis> cached(
+      List<PortfolioAnalysisTarget> targets) {
+    var groups =
+        targets.stream()
+            .collect(
+                java.util.stream.Collectors.groupingBy(
+                    this::version,
+                    LinkedHashMap::new,
+                    java.util.stream.Collectors.mapping(
+                        PortfolioAnalysisTarget::assetName, java.util.stream.Collectors.toList())));
+    return groups.entrySet().stream()
+        .flatMap(
+            entry ->
+                repository
+                    .findAllByAssetNameInAndAnalysisVersionAndModelAndExpiresAtAfter(
+                        entry.getValue(), entry.getKey(), model, Instant.now())
+                    .stream())
+        .toList();
+  }
+
   private AssetImpactResult await(CompletableFuture<AssetImpactResult> future, long deadline) {
     try {
       return future.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
@@ -219,12 +267,12 @@ public class PortfolioAssetAnalysisService {
     }
   }
 
-  private void save(AssetImpactResult impact, Instant analyzedAt) {
+  private void save(AssetImpactResult impact, Instant analyzedAt, String analysisVersion) {
     try {
       // 순위는 요청된 포트폴리오마다 다시 계산하며 공통 결과에는 저장하지 않는다.
       repository.upsert(
           impact.assetName(),
-          ANALYSIS_VERSION,
+          analysisVersion,
           model,
           mapper.writeValueAsString(withOrder(impact, 0)),
           analyzedAt,

@@ -23,6 +23,9 @@ on:
           - switch
           - repair-proxy
           - install-retirement
+          - restore-host-swap
+          - switch-during-batch
+          - audit-batch-handoff
         default: none
       release_trial_counter:
         description: Numeric suffix for immutable same-release switching trials
@@ -84,7 +87,7 @@ jobs:
           import re
           from pathlib import Path
 
-          if Path('/sys/devices/virtual/dmi/id/board_asset_tag').read_text().strip() != 'i-0f2e92d9c7bd8fe06':
+          if Path('/sys/devices/virtual/dmi/id/board_asset_tag').read_text().strip() != 'i-0f8e0c209271b0279':
               raise RuntimeError('Development instance required')
           workspace = Path('/home/ec2-user/actions-runner-backend/_work/2026-DAYNOMY/2026-DAYNOMY')
           cache = workspace / 'backend/scripts/__pycache__'
@@ -130,6 +133,9 @@ jobs:
 
       - name: Grant execute permission
         run: chmod +x gradlew
+
+      - name: Test deployment controller
+        run: python3 -B -m unittest discover -s scripts -p 'test_*.py'
 
       - name: Run formatting check
         run: ./gradlew spotlessCheck
@@ -234,6 +240,15 @@ jobs:
           name: backend-dev-${{ github.sha }}
           path: ${{ runner.temp }}/daynomy-backend-dev
 
+      - name: Record development deployment baseline
+        id: deployment-baseline
+        run: |
+          if [ -d /home/ec2-user/backend/deployment-dev ]; then
+            python3 backend/scripts/inspect_backend_development.py \
+              --record-baseline "${RUNNER_TEMP}/daynomy-dev-baseline-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
+            echo "recorded=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Deploy and verify
         env:
           APP_VERSION: ${{ github.sha }}
@@ -262,10 +277,12 @@ jobs:
           fi
 
           # Bootstrap is an explicit one-time operation. Before it, retain restart deployment.
+          # PR review and merge approve compatible additions for this release.
           if [ -d "${APP_DIR}/deployment-dev" ]; then
             sudo -n python3 -B backend/scripts/deploy_backend.py \
               --environment development \
-              --artifact "$ARTIFACT" --version "$APP_VERSION"
+              --artifact "$ARTIFACT" --version "$APP_VERSION" \
+              --approve-compatible-migrations
             exit 0
           fi
 
@@ -319,7 +336,14 @@ jobs:
 
       - name: Verify development instance and API
         if: always()
-        run: python3 backend/scripts/inspect_backend_development.py
+        env:
+          BASELINE_RECORDED: ${{ steps.deployment-baseline.outputs.recorded }}
+        run: |
+          args=()
+          if [ "$BASELINE_RECORDED" = "true" ]; then
+            args+=(--baseline "${RUNNER_TEMP}/daynomy-dev-baseline-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json")
+          fi
+          python3 backend/scripts/inspect_backend_development.py "${args[@]}"
 
   verify-development:
     needs: [prepare-development-workspace]
@@ -337,13 +361,28 @@ jobs:
           sudo -n python3 - <<'PYINSPECT'
           import json, pathlib, re, shutil, subprocess
           P=pathlib.Path
-          if P('/sys/devices/virtual/dmi/id/board_asset_tag').read_text().strip()!='i-0f2e92d9c7bd8fe06':
+          if P('/sys/devices/virtual/dmi/id/board_asset_tag').read_text().strip()!='i-0f8e0c209271b0279':
               raise SystemExit('Refusing non-development instance')
           def call(*args):
               return subprocess.run(args,capture_output=True,text=True,timeout=20)
-          pid=call('systemctl','show','daynomy-dev','-p','MainPID','--value').stdout.strip()
+          owner=P('/home/ec2-user/backend/deployment-dev/active-slot')
+          slot=owner.read_text().strip() if owner.exists() else None
+          if slot not in (None,'blue','green'):
+              raise RuntimeError('Unexpected development slot')
+          service='daynomy-dev-green' if slot=='green' else 'daynomy-dev'
+          pid=call('systemctl','show',service,'-p','MainPID','--value').stdout.strip()
+          if not pid.isdigit() or pid=='0':
+              raise RuntimeError('Active development JVM is stopped')
+          print(json.dumps({'active_slot':slot,'active_service':service,'pid':pid}))
+          for name in ('retirement.json','last-retirement.json','last-deployment.json'):
+              path=owner.parent/name
+              try:
+                  record=json.loads(path.read_text())
+              except FileNotFoundError:
+                  continue
+              print(json.dumps({name:{key:record[key] for key in ('slot','active','pid','phase','outcome','drain_confirmed','retirement_pending','timestamp_ms') if key in record}}))
           print(json.dumps({'disk_free_bytes':shutil.disk_usage('/').free,'swaps':P('/proc/swaps').read_text()}))
-          print(call('systemctl','show','daynomy-dev','-p','MemoryCurrent','-p','MemoryMax','-p','MemorySwapMax','-p','FragmentPath','-p','DropInPaths','-p','TimeoutStopUSec').stdout)
+          print(call('systemctl','show',service,'-p','MemoryCurrent','-p','MemoryMax','-p','MemorySwapMax','-p','FragmentPath','-p','DropInPaths','-p','TimeoutStopUSec').stdout)
           procs=[]
           for d in P('/proc').glob('[0-9]*'):
               try:
@@ -357,7 +396,8 @@ jobs:
           for k in (b'JAVA_TOOL_OPTIONS',b'JDK_JAVA_OPTIONS',b'_JAVA_OPTIONS'):
               opts+=environ.get(k,b'').decode().split()
           print(json.dumps({'java_executable':exe,'memory_flags':[v for v in opts if re.fullmatch(r'-X(?:mx|ms|ss)\d+[kKmMgG]?|-XX:(?:MaxRAMPercentage|InitialRAMPercentage|TieredStopAtLevel|MaxMetaspaceSize|ReservedCodeCacheSize)=[\d.]+[kKmMgG]?',v)],'has_jcmd_module':'jdk.jcmd@' in call(exe,'--list-modules').stdout}))
-          unit=P('/etc/systemd/system/daynomy-dev.service').read_text()
+          unit=P('/etc/systemd/system')/(service+'.service')
+          unit=unit.read_text()
           safe=[l for l in unit.splitlines() if re.fullmatch(r'(?:User|WorkingDirectory|EnvironmentFile|Slice|TimeoutStopSec|Restart|RestartSec|KillSignal|SyslogIdentifier|MemoryMax|MemorySwapMax)=[/A-Za-z0-9_. =-]+',l)]
           print(json.dumps({'unit_settings':safe,'exec_start_count':len(re.findall(r'^ExecStart=',unit,re.M)),'exec_start_is_plain_java_jar':bool(re.search(r'^ExecStart=/[^ \n]+/java -jar /home/ec2-user/backend/current.jar(?: |$)',unit,re.M))}))
           nginx=call('nginx','-T');current=None;selected={}

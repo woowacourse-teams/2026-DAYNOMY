@@ -7,7 +7,7 @@ import { AuthProvider } from '../../src/auth/AuthProvider';
 import { useAuth } from '../../src/hooks/useLoginStatus';
 import { ServiceHeader } from '../../src/features/navigation/ServiceHeader';
 import { MyPage } from '../../src/features/account/MyPage';
-import { getMyProfile, updateMyProfile } from '../../src/features/pages/api';
+import { getMyProfile, updateMyProfile } from '../../src/features/account/api';
 import App from '../../src/App';
 
 // 구독 설정의 실제 화면·API 연동은 EmailSubscriptionSettings.test.tsx에서 검증한다.

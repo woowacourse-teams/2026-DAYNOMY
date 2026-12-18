@@ -1,0 +1,4 @@
+/.local/
+result-*.json
+accounts*.json
+__pycache__/

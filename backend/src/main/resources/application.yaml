@@ -168,7 +168,7 @@ external:
 
   public-data:
     service-key: ${PUBLIC_DATA_SERVICE_KEY}
-    stock-price-url: https://apis.data.go.kr/1160100/service/GetStockSecuritiesInfoService/getStockPriceInfo
+    stock-price-url: https://apis.data.go.kr/1160100/GetStockSecuritiesInfoService_V2/getStockPriceInfo_V2
     etf-price-url: https://apis.data.go.kr/1160100/GetSecuritiesProductInfoService_V2/getETFPriceInfo_V2
     listed-stock-url: https://apis.data.go.kr/1160100/GetKrxListedInfoService_V2/getItemInfo_V2
     connect-timeout: ${PUBLIC_DATA_CONNECT_TIMEOUT:3s}
@@ -192,6 +192,10 @@ ai:
     model: ${OPENAI_MODEL:gpt-5-mini}
 
 news:
+  publish:
+    ai:
+      timeout: ${NEWS_PUBLISH_AI_TIMEOUT:120s}
+      retry-delay: ${NEWS_PUBLISH_AI_RETRY_DELAY:250ms}
   generation:
     korea:
       enabled: ${KOREAN_NEWS_GENERATION_ENABLED:${ECONOMY_NEWS_GENERATION_ENABLED:${news.generation.economy.enabled:false}}}

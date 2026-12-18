@@ -132,17 +132,19 @@ class DeploymentOwnershipTest {
           new ProcessBuilder(
                   Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                   "-cp",
-                  DeploymentOwnership.class
-                          .getProtectionDomain()
-                          .getCodeSource()
-                          .getLocation()
-                          .getPath()
+                  Path.of(
+                          DeploymentOwnership.class
+                              .getProtectionDomain()
+                              .getCodeSource()
+                              .getLocation()
+                              .toURI())
                       + java.io.File.pathSeparator
-                      + GateChild.class
-                          .getProtectionDomain()
-                          .getCodeSource()
-                          .getLocation()
-                          .getPath(),
+                      + Path.of(
+                          GateChild.class
+                              .getProtectionDomain()
+                              .getCodeSource()
+                              .getLocation()
+                              .toURI()),
                   GateChild.class.getName(),
                   directory.toString())
               .redirectError(ProcessBuilder.Redirect.INHERIT);
@@ -218,17 +220,19 @@ class DeploymentOwnershipTest {
           new ProcessBuilder(
                   Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                   "-cp",
-                  DeploymentOwnership.class
-                          .getProtectionDomain()
-                          .getCodeSource()
-                          .getLocation()
-                          .getPath()
+                  Path.of(
+                          DeploymentOwnership.class
+                              .getProtectionDomain()
+                              .getCodeSource()
+                              .getLocation()
+                              .toURI())
                       + java.io.File.pathSeparator
-                      + GateChild.class
-                          .getProtectionDomain()
-                          .getCodeSource()
-                          .getLocation()
-                          .getPath(),
+                      + Path.of(
+                          GateChild.class
+                              .getProtectionDomain()
+                              .getCodeSource()
+                              .getLocation()
+                              .toURI()),
                   GateChild.class.getName(),
                   directory.toString())
               .redirectError(ProcessBuilder.Redirect.INHERIT)

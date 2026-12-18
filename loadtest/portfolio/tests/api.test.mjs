@@ -568,6 +568,7 @@ sys.exit(int(os.environ['FAKE_K6_EXIT']))
           GITHUB_WORKSPACE: path.resolve(root, "../.."),
           RUNNER_TEMP: runner,
           K6_SCRIPT: `loadtest/portfolio/api/${row.name}.js`,
+          LOAD_FIXTURE_KIND: "portfolio1000",
           K6_PARAMS_JSON: '{"RPS":100,"DURATION":"5m"}',
           K6_ACCOUNTS_JSON_GZ_BASE64: row.secret,
           K6_ACCOUNTS_JSON_GZ_BASE64_PART_02: row.second || "",

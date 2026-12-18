@@ -478,7 +478,9 @@ public class LeagueService {
     int snapshotCount = 0;
     for (LocalDate week = start; !week.isAfter(normalizeWeek(null)); week = week.plusWeeks(1)) {
       scanned++;
-      if (from == null && week.isBefore(normalizeWeek(null)) && finalized(week) != null) {
+      if (from == null
+          && week.isBefore(normalizeWeek(null))
+          && leaderboardRepository.existsByWeekStartAndLeagueType(week, LeagueType.WEEKLY_RETURN)) {
         states.remove(week);
         continue;
       }
@@ -578,6 +580,7 @@ public class LeagueService {
             leaderboardRepository
                 .findFirstByWeekStartAndLeagueTypeOrderByCalculationVersionDesc(week, type)
                 .orElse(null);
+        if (previous != null) entityManager.detach(previous);
         if (previous != null
             && previous.getEntries().equals(entries)
             && previous.getAsOfDate().equals(trading.getLast().getBaseDate())) {
@@ -603,6 +606,9 @@ public class LeagueService {
                         : "PRICE_RECALCULATION",
                 entries);
         leaderboardRepository.save(snapshot);
+        // Keep the transaction atomic without retaining every large JSON snapshot.
+        entityManager.flush();
+        entityManager.detach(snapshot);
         snapshotCount++;
         TransactionLog.afterCommit(
             LogEvent.LEAGUE_WEEK_FINALIZED,

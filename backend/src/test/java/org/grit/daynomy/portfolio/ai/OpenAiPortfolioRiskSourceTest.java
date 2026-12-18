@@ -1,7 +1,6 @@
 package org.grit.daynomy.portfolio.ai;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -19,7 +18,6 @@ import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.RecordedRequest;
-import org.grit.daynomy.common.exception.BusinessException;
 import org.grit.daynomy.market.domain.asset.ImpactDirection;
 import org.grit.daynomy.portfolio.domain.PortfolioAnalysisSourceDocument;
 import org.junit.jupiter.api.AfterEach;
@@ -68,7 +66,7 @@ class OpenAiPortfolioRiskSourceTest {
   @Test
   void initialAnalysisRejectsFuturePublications() {
     originals.put(MAIN, new PortfolioAnalysisSourceDocument("실적", FAVORABLE, today().plusDays(1)));
-    assertThatThrownBy(() -> client.analyze(targets())).isInstanceOf(BusinessException.class);
+    assertWithheld(client.analyze(targets()));
     assertThat(analysisInput).isNull();
   }
 
@@ -120,14 +118,7 @@ class OpenAiPortfolioRiskSourceTest {
   @Test
   void unknownPublicationDateCannotBecomeNoNewNews() {
     originals.put(MAIN, new PortfolioAnalysisSourceDocument("실적", FAVORABLE, null));
-    assertThatThrownBy(() -> client.analyze(targets()))
-        .isInstanceOfSatisfying(
-            BusinessException.class,
-            failure ->
-                assertThat(failure.errorCode())
-                    .isEqualTo(
-                        org.grit.daynomy.portfolio.exception.PortfolioErrorCode
-                            .PORTFOLIO_ANALYSIS_SOURCE_DATE_UNCONFIRMED));
+    assertWithheld(client.analyze(targets()));
     assertThat(analysisInput).isNull();
   }
 
@@ -324,7 +315,7 @@ class OpenAiPortfolioRiskSourceTest {
   void thePositiveSourceDomainCannotBeReusedAsIndependentNegativeEvidence(String url) {
     riskUrls = List.of(url);
     originals.put(url, document(ADVERSE));
-    assertRiskFailure();
+    assertRiskWithheld();
   }
 
   @ParameterizedTest
@@ -336,7 +327,7 @@ class OpenAiPortfolioRiskSourceTest {
     originals.put(positive, document(FAVORABLE));
     riskUrls = List.of(negative);
     if (sameArticle) {
-      assertRiskFailure();
+      assertRiskWithheld();
     } else {
       originals.put(negative, document(ADVERSE));
       assertThat(client.analyze(targets()).impacts().getFirst().riskSearchStatus())
@@ -423,7 +414,7 @@ class OpenAiPortfolioRiskSourceTest {
           case "index" -> List.of("https://media.example/news");
           default -> List.of("https://invented.example/article");
         };
-    assertRiskFailure(3);
+    assertRiskWithheld(3);
     assertThat(riskRequestCount).isEqualTo(2);
   }
 
@@ -490,7 +481,7 @@ class OpenAiPortfolioRiskSourceTest {
       case "partial" -> riskUrls = List.of(RISK, "https://media.example/unreadable");
       default -> throw new AssertionError(kind);
     }
-    assertRiskFailure(3);
+    assertRiskWithheld(3);
   }
 
   @Test
@@ -527,10 +518,10 @@ class OpenAiPortfolioRiskSourceTest {
   }
 
   @Test
-  void failedOriginalFollowedByAnEmptySearchIsStillFailure() {
+  void failedOriginalFollowedByAnEmptySearchWithholdsJudgmentWithoutClaimingNoNews() {
     originals.remove(RISK);
     repairedRiskUrls = List.of();
-    assertRiskFailure(3);
+    assertRiskWithheld(3);
   }
 
   @ParameterizedTest
@@ -543,7 +534,7 @@ class OpenAiPortfolioRiskSourceTest {
       case "index" -> riskUrls = List.of("https://media.example/news");
       default -> throw new AssertionError(kind);
     }
-    assertRiskFailure("http".equals(kind) ? 3 : 2);
+    assertRiskWithheld("http".equals(kind) ? 3 : 2);
   }
 
   @Test
@@ -565,14 +556,30 @@ class OpenAiPortfolioRiskSourceTest {
     assertThat(server.getRequestCount()).isEqualTo(4);
   }
 
-  private void assertRiskFailure() {
-    assertRiskFailure(2);
+  private void assertRiskWithheld() {
+    assertRiskWithheld(2);
   }
 
-  private void assertRiskFailure(int expectedRequests) {
-    assertThatThrownBy(() -> client.analyze(targets())).isInstanceOf(BusinessException.class);
+  private void assertRiskWithheld(int expectedRequests) {
+    assertWithheld(client.analyze(targets()));
     assertThat(server.getRequestCount()).isEqualTo(expectedRequests);
     assertThat(analysisInput).isNull();
+  }
+
+  private void assertWithheld(PortfolioAnalysisResult result) {
+    assertThat(result.impacts())
+        .singleElement()
+        .satisfies(
+            impact -> {
+              assertThat(impact.assetName()).isEqualTo("삼성전자");
+              assertThat(impact.direction()).isNull();
+              assertThat(impact.impactLevel()).isNull();
+              assertThat(impact.sources()).isEmpty();
+              assertThat(impact.riskSearchStatus()).isNull();
+              assertThat(impact.noNewNews()).isFalse();
+              assertThat(impact.issueSummary()).contains("판단을 보류");
+            });
+    assertThat(result.sources()).isEmpty();
   }
 
   private List<PortfolioAnalysisTarget> targets() {

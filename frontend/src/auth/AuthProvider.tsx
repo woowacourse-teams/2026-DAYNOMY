@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { getMyProfile } from '../features/pages/api';
+import { getMyProfile } from '../features/account/api';
 import { AuthContext, type MemberRole } from './AuthContext';
 
 export function AuthProvider({ children }: { children: ReactNode }) {
