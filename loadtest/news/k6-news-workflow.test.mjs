@@ -15,6 +15,7 @@ function workflow(name) {
 }
 
 const core = workflow('k6-dev.yml');
+const asyncAnalysis = workflow('k6-portfolio-analysis-async-dev.yml');
 const wrappers = {
   news: workflow('k6-news-dev.yml'),
   contentRanking: workflow('k6-content-ranking-dev.yml'),
@@ -53,6 +54,7 @@ test('task-specific workflows partition the scenario catalog and reuse one core'
     ...optionsBetween(wrappers.write, 'scenario', 'profile'),
     ...optionsBetween(wrappers.portfolioApi, 'scenario', 'profile'),
     ...optionsBetween(wrappers.portfolioAnalysis, 'scenario', 'profile'),
+    'portfolio-analysis-async',
     ...optionsBetween(wrappers.portfolioTransactions, 'scenario', 'profile'),
   ];
   assert.equal(new Set(scenarios).size, scenarios.length);
@@ -61,8 +63,9 @@ test('task-specific workflows partition the scenario catalog and reuse one core'
     wrappers.contentRanking,
     /^      scenario: news-content-rankings$/m,
   );
+  assert.match(asyncAnalysis, /^      scenario: portfolio-analysis-async$/m);
 
-  for (const source of Object.values(wrappers)) {
+  for (const source of [...Object.values(wrappers), asyncAnalysis]) {
     assert.match(source, /^  workflow_dispatch:$/m);
     assert.match(source, /uses: \.\/\.github\/workflows\/k6-dev\.yml/);
     assert.match(source, /secrets: inherit/);

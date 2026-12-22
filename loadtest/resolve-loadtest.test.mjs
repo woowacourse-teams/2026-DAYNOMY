@@ -243,3 +243,21 @@ test('unsupported scenario and profile combinations stop before k6', () => {
     /RUN_LABEL contains unsupported characters/,
   );
 });
+
+test('async analysis keeps arrival units separate and requires exclusive accounts and write consent', () => {
+  const base = { ...input, scenario: 'portfolio-analysis-async', profile: '1', variant: 'create',
+    asyncRate: 6, asyncDuration: '30s', asyncObserveSeconds: 330, exclusiveAccounts: true, confirmWrite: true };
+  const create = resolveLoadtest(base);
+  const params = JSON.parse(create.K6_PARAMS_JSON);
+  assert.equal(create.LOAD_FIXTURE_KIND, 'analysis');
+  assert.equal(create.LOAD_WARMUP, 'false');
+  assert.equal(params.STARTS_PER_MINUTE, 6);
+  assert.equal(params.DURATION, '30s');
+  assert.equal(params.RPS, undefined);
+  assert.equal(params.EXCLUSIVE_ACCOUNTS, true);
+  assert.equal(JSON.parse(resolveLoadtest({ ...base, variant: 'read', confirmWrite: false }).K6_PARAMS_JSON).RPS, 6);
+  assert.equal(JSON.parse(resolveLoadtest({ ...base, variant: 'burst' }).K6_PARAMS_JSON).BURST_USERS, 6);
+  for (const override of [{ confirmWrite: false }, { exclusiveAccounts: false }, { variant: 'B1' },
+    { asyncRate: 0 }, { asyncRate: 121 }, { asyncDuration: '6m' }, { asyncObserveSeconds: 0 }, { asyncObserveSeconds: 601 }, { customRps: 1 },
+    { cacheCondition: 'clear-cache' }]) assert.throws(() => resolveLoadtest({ ...base, ...override }));
+});

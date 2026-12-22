@@ -143,6 +143,11 @@ const SCENARIOS = {
       write: true,
     },
   ),
+  'portfolio-analysis-async': k6(
+    'loadtest/portfolio/analysis/portfolio-analysis-async.js',
+    'analysis-async',
+    { profiles: ['1'], fixture: 'analysis' },
+  ),
   'portfolio-analysis-v2': k6(
     'loadtest/portfolio/analysis/portfolio-analysis-v2-rps.js',
     'analysis',
@@ -272,6 +277,31 @@ function k6Params(definition, input, profile, label) {
     if (![1, 6, 12].includes(params.PERFORMANCE_MONTHS)) {
       throw new Error('PERFORMANCE_MONTHS must be 1, 6 or 12.');
     }
+  } else if (definition.sizing === 'analysis-async') {
+    const mode = clean(input.variant || 'read', 'VARIANT');
+    if (!['read', 'create', 'reuse', 'refresh', 'burst'].includes(mode)) throw new Error('Invalid async mode');
+    if (mode !== 'read' && input.confirmWrite !== true) throw new Error('Async analysis requires CONFIRM_WRITE');
+    if (input.exclusiveAccounts !== true) throw new Error('Async analysis requires EXCLUSIVE_ACCOUNTS');
+    if (input.customRps) throw new Error('Use ASYNC_RATE, not CUSTOM_RPS');
+    const rate = positiveInteger(input.asyncRate ?? 1, 'ASYNC_RATE');
+    const maximum = mode === 'read' ? 500 : mode === 'burst' ? 100 : 120;
+    if (rate > maximum) throw new Error(`ASYNC_RATE maximum is ${maximum}`);
+    const duration = clean(input.asyncDuration || '1m', 'ASYNC_DURATION');
+    const match = /^(\d+)(s|m)$/.exec(duration);
+    const seconds = match ? Number(match[1]) * (match[2] === 'm' ? 60 : 1) : 0;
+    if (seconds < 1 || seconds > 300) throw new Error('ASYNC_DURATION must be 1s..5m');
+    const observe = positiveInteger(input.asyncObserveSeconds ?? 330, 'ASYNC_OBSERVE_SECONDS');
+    if (observe > 600) throw new Error('ASYNC_OBSERVE_SECONDS maximum is 600');
+    const cache = clean(input.cacheCondition || 'unknown', 'CACHE_CONDITION');
+    const apiMode = clean(input.apiMode || 'fake', 'API_MODE');
+    if (!['unknown', 'warm', 'cold', 'mixed'].includes(cache) || !['fake', 'real'].includes(apiMode)) throw new Error('Invalid async cache/API condition');
+    delete params.RPS;
+    Object.assign(params, {
+      MODE: mode, DURATION: duration, OBSERVE_SECONDS: observe,
+      [mode === 'read' ? 'RPS' : mode === 'burst' ? 'BURST_USERS' : 'STARTS_PER_MINUTE']: rate,
+      CACHE_CONDITION: cache, API_MODE: apiMode, CONFIRM_WRITE: input.confirmWrite === true,
+      EXCLUSIVE_ACCOUNTS: true,
+    });
   } else if (definition.sizing === 'analysis') {
     params.DURATION = '30s';
     params.VUS = Math.min(profile.rps * 30, 50);
@@ -403,6 +433,11 @@ function environmentInput(environment) {
     tradeMonthsAgo: environment.LOAD_TRADE_MONTHS_AGO,
     performanceMonths: environment.LOAD_PERFORMANCE_MONTHS,
     apiMode: environment.LOAD_API_MODE,
+    asyncRate: environment.LOAD_ASYNC_RATE,
+    asyncDuration: environment.LOAD_ASYNC_DURATION,
+    asyncObserveSeconds: environment.LOAD_ASYNC_OBSERVE_SECONDS,
+    cacheCondition: environment.LOAD_CACHE_CONDITION,
+    exclusiveAccounts: environment.LOAD_EXCLUSIVE_ACCOUNTS === 'true',
     confirmWrite: environment.LOAD_CONFIRM_WRITE === 'true',
     runLabel: environment.LOAD_RUN_LABEL,
     runId: environment.GITHUB_RUN_ID,
