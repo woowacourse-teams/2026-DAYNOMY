@@ -1,0 +1,32 @@
+// Explicit invocation only. Does not change the application's build or start Spring.
+allprojects {
+    afterEvaluate {
+        if (plugins.hasPlugin('java')) {
+            def classes = layout.buildDirectory.dir('async-preparation/classes')
+            def runtime = files(classes) + sourceSets.test.runtimeClasspath
+            def compilePreparation = tasks.register('compileAsyncAccounts', JavaCompile) {
+                dependsOn tasks.named('testClasses')
+                source rootProject.fileTree('../loadtest/portfolio/analysis/preparation') {
+                    include '*.java'
+                }
+                classpath = sourceSets.test.compileClasspath + sourceSets.test.output
+                destinationDirectory = classes
+                javaCompiler = tasks.named('compileTestJava').get().javaCompiler
+                options.encoding = 'UTF-8'
+                options.release = 21
+            }
+            tasks.register('prepareAsyncAccounts', JavaExec) {
+                dependsOn compilePreparation
+                classpath = runtime
+                mainClass = 'org.grit.daynomy.loadtest.AsyncAnalysisAccountsTool'
+                systemProperty 'daynomy.loadtest.local', rootProject.file('../loadtest/.local').absolutePath
+            }
+            tasks.register('checkAsyncAccounts', Test) {
+                dependsOn compilePreparation
+                testClassesDirs = files(classes)
+                classpath = runtime
+                useJUnitPlatform()
+            }
+        }
+    }
+}
