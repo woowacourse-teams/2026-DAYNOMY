@@ -97,7 +97,13 @@ jobs:
           def in_window(timestamp):
               return INCIDENT_START <= timestamp.replace("T", " ") <= INCIDENT_END
 
-          # One runnable privacy/classification/time-window check: extract this block with --check.
+          def development_runner_units(lines):
+              units = [line.split()[0] for line in lines if line.split()]
+              return [unit for unit in units if unit.startswith("actions.runner.") and (
+                  "backend-dev" in unit or "frontend-dev" in unit or unit.endswith(".daynomy-dev.service")
+              )]
+
+          # Extract this block with --check to validate classification, time windows, privacy and runner selection.
           assert classify("2026-10-06T09:18:22 ERROR Artifact download failed https://blob/?sig=PRIVATE") == ("artifact", "2026-10-06T09:18:22")
           assert classify("2026-10-06 08:59:00 received shutdown signal") == ("shutdown", "2026-10-06 08:59:00")
           assert classify("2026-10-06 09:00:00 Terminating due to java.lang.OutOfMemoryError: Java heap space") == ("jvm-heap-exhaustion", "2026-10-06 09:00:00")
@@ -107,8 +113,17 @@ jobs:
           assert not in_window((incident_start - datetime.timedelta(seconds=1)).strftime("%Y-%m-%d %H:%M:%S"))
           assert not in_window((incident_end + datetime.timedelta(seconds=1)).strftime("%Y-%m-%d %H:%M:%S"))
           assert not in_window("unknown")
+          runner_prefix = "actions.runner.woowacourse-teams-2026-DAYNOMY."
+          development_units = [runner_prefix + name + ".service" for name in (
+              "backend-dev-al2023", "frontend-dev-arm64-server", "daynomy-dev"
+          )]
+          assert development_runner_units([
+              *(unit + " loaded active running" for unit in development_units),
+              runner_prefix + "backend-prod-al2023.service loaded active running",
+              "daynomy-dev.service loaded active running", ""
+          ]) == development_units
           if "--check" in sys.argv:
-              print("Diagnostic classification/privacy/time-window check passed")
+              print("Diagnostic classification/privacy/time-window/runner selection check passed")
               sys.exit(0)
 
           def capture(args, timeout=10):
@@ -135,8 +150,8 @@ jobs:
 
           if environment == "development":
               print("kernel_release:", os.uname().release)
-              unit_lines = capture(["systemctl", "list-units", "--type=service", "--all", "--plain", "--no-legend"])[1].splitlines()
-              units = [line.split()[0] for line in unit_lines if line.split() and line.split()[0].startswith("actions.runner.") and ("backend-dev" in line.split()[0] or "frontend-dev" in line.split()[0])]
+              unit_lines = capture(["systemctl", "list-units", "--type=service", "--all", "--plain", "--no-legend", "--full"])[1].splitlines()
+              units = development_runner_units(unit_lines)
               units += ["daynomy-dev.service", "daynomy-dev-green.service", "daynomy-backend-dev.slice", "codedeploy-agent.service", "alloy.service", "docker.service"]
               for unit in units:
                   cg = capture(["systemctl", "show", unit, "-p", "ControlGroup", "--value"])[1].strip()

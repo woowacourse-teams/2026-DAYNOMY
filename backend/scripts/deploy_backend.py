@@ -113,7 +113,12 @@ def memory_reclaim_units():
         f'actions.runner.woowacourse-teams-2026-DAYNOMY.backend-{environment}-al2023.service',
         'codedeploy-agent.service',
     )
-    return units + (('docker.service',) if ENVIRONMENT == 'development' else ())
+    if ENVIRONMENT == 'development':
+        return units + (
+            'actions.runner.woowacourse-teams-2026-DAYNOMY.daynomy-dev.service',
+            'docker.service',
+        )
+    return units
 
 
 def reclaim_management_memory(verify):
