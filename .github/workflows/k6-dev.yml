@@ -125,6 +125,7 @@ jobs:
           K6_PROMETHEUS_RW_SERVER_URL: ${{ vars.K6_PROMETHEUS_RW_SERVER_URL }}
           K6_PROMETHEUS_RW_TREND_STATS: p(90),p(95),p(99),avg,min,max
           K6_PROMETHEUS_RW_LABELS: environment=dev,service=k6
+          K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64: ${{ inputs.scenario == 'portfolio-analysis-async' && secrets.K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64 || '' }}
           K6_ACCOUNTS_JSON_GZ_BASE64: ${{ secrets.K6_ACCOUNTS_JSON_GZ_BASE64 }}
           K6_ACCOUNTS_JSON_GZ_BASE64_MANIFEST: ${{ secrets.K6_ACCOUNTS_JSON_GZ_BASE64_MANIFEST }}
           K6_ACCOUNTS_JSON_GZ_BASE64_PART_02: ${{ secrets.K6_ACCOUNTS_JSON_GZ_BASE64_PART_02 }}
@@ -156,6 +157,19 @@ jobs:
           portfolio=false
           portfolio1000=false
           accounts_file=
+          # Select dedicated accounts only for async analysis; never fall back to shared accounts.
+          if [[ "$K6_SCRIPT" == loadtest/portfolio/analysis/portfolio-analysis-async.js ]]; then
+            if [[ -z "$K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64" ]]; then
+              echo "Set K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64 in the development environment secrets."
+              exit 1
+            fi
+            export K6_ACCOUNTS_JSON_GZ_BASE64="$K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64"
+            unset K6_ACCOUNTS_JSON_GZ_BASE64_MANIFEST
+            for part in 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16; do
+              unset "K6_ACCOUNTS_JSON_GZ_BASE64_PART_$part"
+            done
+          fi
+          unset K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64
           if [[ "${LOAD_FIXTURE_KIND:-}" == portfolio53 ]]; then
             portfolio=true
             if [[ -z "$PORTFOLIO_ACCOUNTS_JSON_GZ_BASE64" ]]; then
