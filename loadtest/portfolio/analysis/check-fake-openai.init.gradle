@@ -1,0 +1,28 @@
+// Opt-in contract tests only; no application configuration, database or real AI.
+allprojects {
+    afterEvaluate {
+        if (plugins.hasPlugin('java')) {
+            def classes = layout.buildDirectory.dir('fake-openai-contract/classes')
+            def compileContract = tasks.register('compileFakeOpenAiContract', JavaCompile) {
+                dependsOn tasks.named('testClasses')
+                source rootProject.fileTree('../loadtest/portfolio/analysis/tests') {
+                    include 'FakeOpenAiContractTest.java'
+                }
+                classpath = sourceSets.test.compileClasspath + sourceSets.test.output
+                destinationDirectory = classes
+                javaCompiler = tasks.named('compileTestJava').get().javaCompiler
+                options.encoding = 'UTF-8'
+                options.release = 21
+            }
+            tasks.register('checkFakeOpenAiContract', Test) {
+                dependsOn compileContract
+                testClassesDirs = files(classes)
+                classpath = files(classes) + sourceSets.test.runtimeClasspath
+                def script = rootProject.file('../loadtest/portfolio/analysis/fake-openai.py')
+                inputs.file(script)
+                systemProperty 'fake.openai.script', script.absolutePath
+                useJUnitPlatform()
+            }
+        }
+    }
+}
