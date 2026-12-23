@@ -49,6 +49,26 @@ on:
         required: false
         type: boolean
         default: false
+      async_rate:
+        required: false
+        type: number
+        default: 1
+      async_duration:
+        required: false
+        type: string
+        default: '1m'
+      async_observe_seconds:
+        required: false
+        type: number
+        default: 330
+      cache_condition:
+        required: false
+        type: string
+        default: unknown
+      exclusive_accounts:
+        required: false
+        type: boolean
+        default: false
       run_label:
         required: false
         type: string
@@ -89,6 +109,11 @@ jobs:
           LOAD_TRADE_MONTHS_AGO: ${{ inputs.trade_months_ago }}
           LOAD_PERFORMANCE_MONTHS: ${{ inputs.performance_months }}
           LOAD_API_MODE: ${{ inputs.api_mode }}
+          LOAD_ASYNC_RATE: ${{ inputs.async_rate }}
+          LOAD_ASYNC_DURATION: ${{ inputs.async_duration }}
+          LOAD_ASYNC_OBSERVE_SECONDS: ${{ inputs.async_observe_seconds }}
+          LOAD_CACHE_CONDITION: ${{ inputs.cache_condition }}
+          LOAD_EXCLUSIVE_ACCOUNTS: ${{ inputs.exclusive_accounts }}
           LOAD_CONFIRM_WRITE: ${{ inputs.confirm_write }}
           LOAD_RUN_LABEL: ${{ inputs.run_label }}
         run: node loadtest/resolve-loadtest.mjs
