@@ -261,3 +261,28 @@ test('async analysis keeps arrival units separate and requires exclusive account
     { asyncRate: 0 }, { asyncRate: 121 }, { asyncDuration: '6m' }, { asyncObserveSeconds: 0 }, { asyncObserveSeconds: 601 }, { customRps: 1 },
     { cacheCondition: 'clear-cache' }]) assert.throws(() => resolveLoadtest({ ...base, ...override }));
 });
+
+
+test('async VU override preserves arrival load and existing defaults', async () => {
+  const { readFileSync } = await import('node:fs');
+  const source = readFileSync(new URL('./portfolio/analysis/portfolio-analysis-async-config.js', import.meta.url), 'utf8');
+  const { asyncConfig } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+  const base = { ...input, scenario: 'portfolio-analysis-async', profile: '1', variant: 'create',
+    asyncRate: 96, asyncDuration: '300s', exclusiveAccounts: true, confirmWrite: true };
+  const params = overrides => JSON.parse(resolveLoadtest({ ...base, ...overrides }).K6_PARAMS_JSON);
+  assert.equal(params({}).VUS, undefined);
+  assert.equal(params({ asyncVus: 0 }).VUS, undefined);
+  assert.equal(asyncConfig(params({})).vus, 480);
+  const explicit = params({ asyncVus: 20 });
+  assert.equal(explicit.VUS, 20);
+  assert.equal(explicit.STARTS_PER_MINUTE, 96);
+  assert.equal(explicit.DURATION, '300s');
+  assert.equal(asyncConfig(explicit).expected, 480);
+  assert.equal(asyncConfig(explicit).vus, 20);
+  assert.equal(params({ variant: 'burst', asyncVus: 20 }).VUS, undefined);
+  assert.equal(params({ variant: 'burst', asyncVus: 20 }).BURST_USERS, 96);
+  assert.equal(params({ variant: 'read', asyncVus: 12 }).VUS, 12);
+  for (const asyncVus of [-1, 0.5, 1001, 'NaN']) {
+    assert.throws(() => params({ asyncVus }), /ASYNC_VUS/);
+  }
+});

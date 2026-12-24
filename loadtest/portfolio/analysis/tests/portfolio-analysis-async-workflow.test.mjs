@@ -8,7 +8,7 @@ test('dedicated async workflow forwards its inputs and reuses existing private a
   const core = read('.github/workflows/k6-dev.yml');
   assert.match(workflow, /scenario: portfolio-analysis-async/);
   assert.match(workflow, /options: \[read, create, reuse, refresh, burst\]/);
-  for (const key of ['async_rate', 'async_duration', 'async_observe_seconds', 'cache_condition', 'exclusive_accounts']) {
+  for (const key of ['async_rate', 'async_vus', 'async_duration', 'async_observe_seconds', 'cache_condition', 'exclusive_accounts']) {
     assert.ok(workflow.includes(`${key}:`));
     assert.ok(core.includes(`inputs.${key}`));
   }

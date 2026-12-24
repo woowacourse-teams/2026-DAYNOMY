@@ -290,6 +290,8 @@ function k6Params(definition, input, profile, label) {
     const match = /^(\d+)(s|m)$/.exec(duration);
     const seconds = match ? Number(match[1]) * (match[2] === 'm' ? 60 : 1) : 0;
     if (seconds < 1 || seconds > 300) throw new Error('ASYNC_DURATION must be 1s..5m');
+    const vus = Number(input.asyncVus ?? 0);
+    if (!Number.isSafeInteger(vus) || vus < 0 || vus > 1000) throw new Error('ASYNC_VUS must be 0..1000');
     const observe = positiveInteger(input.asyncObserveSeconds ?? 330, 'ASYNC_OBSERVE_SECONDS');
     if (observe > 600) throw new Error('ASYNC_OBSERVE_SECONDS maximum is 600');
     const cache = clean(input.cacheCondition || 'unknown', 'CACHE_CONDITION');
@@ -298,6 +300,7 @@ function k6Params(definition, input, profile, label) {
     delete params.RPS;
     Object.assign(params, {
       MODE: mode, DURATION: duration, OBSERVE_SECONDS: observe,
+      ...(vus > 0 && mode !== 'burst' ? { VUS: vus } : {}),
       [mode === 'read' ? 'RPS' : mode === 'burst' ? 'BURST_USERS' : 'STARTS_PER_MINUTE']: rate,
       CACHE_CONDITION: cache, API_MODE: apiMode, CONFIRM_WRITE: input.confirmWrite === true,
       EXCLUSIVE_ACCOUNTS: true,
@@ -434,6 +437,7 @@ function environmentInput(environment) {
     performanceMonths: environment.LOAD_PERFORMANCE_MONTHS,
     apiMode: environment.LOAD_API_MODE,
     asyncRate: environment.LOAD_ASYNC_RATE,
+    asyncVus: environment.LOAD_ASYNC_VUS,
     asyncDuration: environment.LOAD_ASYNC_DURATION,
     asyncObserveSeconds: environment.LOAD_ASYNC_OBSERVE_SECONDS,
     cacheCondition: environment.LOAD_CACHE_CONDITION,

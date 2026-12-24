@@ -53,6 +53,10 @@ on:
         required: false
         type: number
         default: 1
+      async_vus:
+        required: false
+        type: number
+        default: 0
       async_duration:
         required: false
         type: string
@@ -110,6 +114,7 @@ jobs:
           LOAD_PERFORMANCE_MONTHS: ${{ inputs.performance_months }}
           LOAD_API_MODE: ${{ inputs.api_mode }}
           LOAD_ASYNC_RATE: ${{ inputs.async_rate }}
+          LOAD_ASYNC_VUS: ${{ inputs.async_vus }}
           LOAD_ASYNC_DURATION: ${{ inputs.async_duration }}
           LOAD_ASYNC_OBSERVE_SECONDS: ${{ inputs.async_observe_seconds }}
           LOAD_CACHE_CONDITION: ${{ inputs.cache_condition }}

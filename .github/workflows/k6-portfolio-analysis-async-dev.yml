@@ -14,6 +14,11 @@ on:
         required: true
         type: number
         default: 1
+      vus:
+        description: 'k6 VU 수(1~1000, 0=기존 기본값). burst는 rate 사용. 서버 분석 동시 실행 한도와 별개'
+        required: false
+        type: number
+        default: 0
       duration:
         description: '요청 발생 시간 (1s~5m). burst는 동시 1회이므로 적용 안 됨'
         required: true
@@ -62,6 +67,7 @@ jobs:
       profile: '1'
       variant: ${{ inputs.mode }}
       async_rate: ${{ fromJSON(inputs.rate) }}
+      async_vus: ${{ fromJSON(inputs.vus || '0') }}
       async_duration: ${{ inputs.duration }}
       async_observe_seconds: ${{ fromJSON(inputs.observe_seconds) }}
       cache_condition: ${{ inputs.cache_condition }}
