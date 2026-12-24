@@ -257,6 +257,107 @@ class PortfolioAnalysisBatchIntegrationTest {
     }
   }
 
+  @ParameterizedTest
+  @CsvSource({"false,false", "true,false", "false,true", "true,true"})
+  void unavailableRiskOriginalDoesNotDiscardOtherAssets(boolean refresh, boolean allUnavailable)
+      throws Exception {
+    var riskCalls = new java.util.concurrent.ConcurrentHashMap<String, Integer>();
+    var analyzed = new ConcurrentLinkedQueue<String>();
+    String blocked = "https://investor.example/blocked";
+    try (var server = new MockWebServer()) {
+      server.start();
+      server.setDispatcher(
+          new Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+              try {
+                var body = mapper.readTree(request.getBody().readUtf8());
+                var input = mapper.readTree(body.path("input").get(1).path("content").asText());
+                String name = input.path("assets").get(0).path("assetName").asText();
+                String format = body.path("text").path("format").path("name").asText();
+                if (format.equals("portfolio_sources"))
+                  return sourceResponse(List.of(name), List.of("https://example.com/announcement"));
+                if (format.equals("portfolio_risk_sources")) {
+                  int count = riskCalls.merge(name, 1, Integer::sum);
+                  return sourceResponse(
+                      List.of(name),
+                      (allUnavailable || name.equals("네이버스 인더스트리스")) && count == 1
+                          ? List.of(blocked)
+                          : List.of());
+                }
+                analyzed.add(name);
+                return searchResponse(false, validImpact(), List.of());
+              } catch (Exception failure) {
+                return new MockResponse().setResponseCode(500);
+              }
+            }
+          });
+      var verifier = acceptingVerifier();
+      org.mockito.Mockito.doAnswer(
+              invocation -> {
+                Map<String, List<String>> urls = invocation.getArgument(0);
+                var documents =
+                    new java.util.LinkedHashMap<
+                        String,
+                        org.grit.daynomy.portfolio.domain.PortfolioAnalysisSourceDocument>();
+                urls.values().stream()
+                    .flatMap(List::stream)
+                    .filter(url -> !url.equals(blocked))
+                    .forEach(
+                        url ->
+                            documents.put(
+                                url,
+                                new org.grit.daynomy.portfolio.domain
+                                    .PortfolioAnalysisSourceDocument(
+                                    "공식 발표",
+                                    "Operating profit increased by 10%.",
+                                    java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul")))));
+                return PortfolioAnalysisEvidence.from(urls, documents);
+              })
+          .when(verifier)
+          .prepare(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+      var client =
+          new OpenAiPortfolioAnalysisClient(
+              RestClient.builder(),
+              server.url("/").toString(),
+              "test-key",
+              "test-model",
+              "test-search-model",
+              1,
+              verifier);
+      var targets =
+          List.of(
+              new PortfolioAnalysisTarget("SK하이닉스"), new PortfolioAnalysisTarget("네이버스 인더스트리스"));
+      var result = refresh ? client.refresh(targets, "[]") : client.analyze(targets);
+      assertThat(result.impacts())
+          .extracting(PortfolioAnalysisResult.AssetImpactResult::assetName)
+          .containsExactly("SK하이닉스", "네이버스 인더스트리스");
+      assertThat(result.impacts())
+          .filteredOn(i -> allUnavailable || i.assetName().equals("네이버스 인더스트리스"))
+          .hasSize(allUnavailable ? 2 : 1)
+          .allSatisfy(
+              impact -> {
+                assertThat(impact.direction()).isNull();
+                assertThat(impact.impactLevel()).isNull();
+                assertThat(impact.sources()).isEmpty();
+                assertThat(impact.riskSearchStatus()).isNull();
+                assertThat(impact.noNewNews()).isFalse();
+                assertThat(impact.issueSummary()).contains("판단을 보류");
+              });
+      if (allUnavailable) {
+        assertThat(analyzed).isEmpty();
+        assertThat(result.sources()).isEmpty();
+      } else {
+        assertThat(analyzed).containsExactly("SK하이닉스");
+        assertThat(result.impacts().getFirst().direction()).isNotNull();
+        assertThat(result.impacts().getFirst().sources()).isNotEmpty();
+        assertThat(result.impacts().getFirst().riskSearchStatus()).isEqualTo("NOT_FOUND");
+      }
+      assertThat(riskCalls.get("네이버스 인더스트리스")).isEqualTo(2);
+      assertThat(server.getRequestCount()).isEqualTo(6);
+    }
+  }
+
   private MockResponse searchResponse(boolean v1, ObjectNode impact, List<String> urls)
       throws Exception {
     var text = mapper.createObjectNode();

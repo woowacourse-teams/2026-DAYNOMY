@@ -148,6 +148,69 @@ class SavedPortfolioAnalysisAcceptanceTest extends SharedDatabaseTest {
         .doesNotContain("personalContext", "averagePurchasePrice", "profitLoss");
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void unavailableOriginalCompletesBackgroundTaskWithoutCachingUnverifiedJudgment(
+      boolean allUnavailable) {
+    var member = member();
+    var portfolio = portfolio(member);
+    hold(portfolio, "삼성전자");
+    hold(portfolio, "SK하이닉스");
+    when(ai.analyze(anyList()))
+        .thenAnswer(
+            invocation -> {
+              var verified = result(invocation.getArgument(0));
+              var impacts =
+                  verified.impacts().stream()
+                      .map(
+                          impact ->
+                              allUnavailable || impact.assetName().equals("SK하이닉스")
+                                  ? new PortfolioAnalysisResult.AssetImpactResult(
+                                      impact.assetName(),
+                                      null,
+                                      null,
+                                      "자료를 확인하지 못해 판단을 보류했어요.",
+                                      "",
+                                      "",
+                                      "근거 원문을 확인한 뒤 다시 분석해야 해요.",
+                                      "",
+                                      List.of(),
+                                      impact.sortOrder(),
+                                      null,
+                                      false)
+                                  : impact)
+                      .toList();
+              return new PortfolioAnalysisResult(
+                  "",
+                  impacts,
+                  impacts.stream()
+                      .flatMap(impact -> impact.sources().stream())
+                      .distinct()
+                      .toList());
+            });
+
+    client(member).post(API + "/tasks").then().statusCode(202);
+    awaitTask(member, allUnavailable ? "RECHECK_REQUIRED" : "READY");
+    var response = client(member).get(API);
+    response
+        .then()
+        .statusCode(200)
+        .body("failureCode", nullValue())
+        .body("analysis.analyzedAssetCount", equalTo(allUnavailable ? 0 : 1))
+        .body("analysis.overallDirection", nullValue())
+        .body("analysis.overallScore", nullValue())
+        .body("analysis.impacts.size()", equalTo(2))
+        .body("analysis.impacts.find { it.assetName == 'SK하이닉스' }.direction", nullValue())
+        .body("analysis.impacts.find { it.assetName == 'SK하이닉스' }.riskSearchStatus", nullValue())
+        .body("analysis.impacts.find { it.assetName == 'SK하이닉스' }.noNewNews", equalTo(false))
+        .body("analysis.impacts.find { it.assetName == 'SK하이닉스' }.sources.size()", equalTo(0));
+    assertThat(assetAnalyses.findAll()).hasSize(allUnavailable ? 0 : 1);
+    if (!allUnavailable)
+      response
+          .then()
+          .body("analysis.impacts.find { it.assetName == '삼성전자' }.direction", equalTo("NEGATIVE"));
+  }
+
   @Test
   void riskSearchFailurePreservesPreviousAnalysisAndReportsItsOwnFailureCode() {
     var member = member();

@@ -71,6 +71,42 @@ public final class PortfolioAnalysisEvidence {
     return new PortfolioAnalysisEvidence(assets, documents, urls);
   }
 
+  static PortfolioAnalysisEvidence fromStored(List<PortfolioAnalysisTarget> targets) {
+    Map<String, Map<String, Quote>> assets = new LinkedHashMap<>();
+    Map<String, PortfolioAnalysisSourceDocument> documents = new LinkedHashMap<>();
+    Map<String, List<String>> urls = new LinkedHashMap<>();
+    for (var target : targets) {
+      var quotes = new LinkedHashMap<String, Quote>();
+      var sources =
+          java.util.stream.Stream.concat(
+                  target.context().direct().events().stream(),
+                  target.context().macro().events().stream())
+              .flatMap(event -> event.sources().stream())
+              .toList();
+      for (var source : sources) {
+        var text = new java.util.LinkedHashSet<String>();
+        text.add(source.factQuote());
+        if (source.correctionQuote() != null) text.add(source.correctionQuote());
+        for (var quote : text)
+          quotes.putIfAbsent(reference(source.url(), quote), new Quote(source.url(), quote));
+        var existing = documents.get(source.url());
+        if (existing != null) text.add(existing.body());
+        documents.put(
+            source.url(),
+            new PortfolioAnalysisSourceDocument(
+                source.title(), String.join("\n", text), source.publishedOn()));
+      }
+      assets.put(target.assetName(), java.util.Collections.unmodifiableMap(quotes));
+      urls.put(
+          target.assetName(),
+          sources.stream()
+              .map(org.grit.daynomy.portfolio.domain.PortfolioNewsEvidence.Source::url)
+              .distinct()
+              .toList());
+    }
+    return new PortfolioAnalysisEvidence(assets, documents, urls);
+  }
+
   static String reference(String url, String sentence) {
     return java.util
         .UUID
@@ -112,6 +148,10 @@ public final class PortfolioAnalysisEvidence {
           Map.of(
               "POSITIVE", urls.stream().filter(url -> !negativeUrls.contains(url)).toList(),
               "NEGATIVE", urls.stream().filter(negativeUrls::contains).toList()));
+      if (target.context() != null) {
+        asset.put("searchPerspectives", Map.of("POSITIVE", List.of(), "NEGATIVE", List.of()));
+        asset.put("sourceSelection", "STORED_EVENTS_NOT_SENTIMENT_CLASSIFIED");
+      }
       if (riskSearchStatuses.containsKey(target.assetName()))
         asset.put("riskSearchStatus", riskSearchStatuses.get(target.assetName()));
       assets.add(asset);

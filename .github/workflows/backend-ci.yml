@@ -7,7 +7,7 @@ on:
       - main
     paths:
       - 'backend/**'
-      - 'loadtest/portfolio/**'
+      - 'loadtest/**'
       - 'monitoring/**'
       - '.github/workflows/backend-ci.yml'
       - '.github/workflows/k6-dev.yml'
@@ -78,9 +78,11 @@ jobs:
 
       - name: Validate Loadtest Scenarios
         if: matrix.suite == 'main'
+        working-directory: .
         run: |
-          node --experimental-vm-modules --test loadtest/tests/*.test.mjs ../loadtest/portfolio/tests/*.test.mjs
-          python3 -m unittest discover -s ../loadtest/portfolio/tests -p 'test_*.py'
+          find loadtest -name .local -prune -o -name '*.test.mjs' -print0 |
+            xargs -0 node --experimental-vm-modules --test
+          python3 -m unittest discover -s loadtest/portfolio/tests -p 'test_*.py'
 
       - name: Validate Monitoring Rules
         if: matrix.suite == 'main'

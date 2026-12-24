@@ -9,7 +9,7 @@ import {
   withdraw,
   updateMyProfile,
   type MemberResponse,
-} from '../pages/api';
+} from './api';
 import './MyPage.css';
 
 export function MyPage() {

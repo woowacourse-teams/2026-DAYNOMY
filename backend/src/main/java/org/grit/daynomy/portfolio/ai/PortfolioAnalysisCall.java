@@ -55,8 +55,13 @@ public final class PortfolioAnalysisCall {
       if (responseId.matches("resp_[A-Za-z0-9_-]{1,200}")) {
         event.addKeyValue("responseId", responseId);
       }
-      addTokenCount(event, "inputTokens", root.path("usage").path("input_tokens"));
-      addTokenCount(event, "outputTokens", root.path("usage").path("output_tokens"));
+      JsonNode usage = root.path("usage");
+      addTokenCount(event, "inputTokens", usage.path("input_tokens"));
+      addTokenCount(event, "outputTokens", usage.path("output_tokens"));
+      addTokenCount(
+          event, "cachedInputTokens", usage.path("input_tokens_details").path("cached_tokens"));
+      addTokenCount(
+          event, "reasoningTokens", usage.path("output_tokens_details").path("reasoning_tokens"));
     } catch (JsonProcessingException exception) {
       // 사용량을 읽지 못해도 기존 응답 검증과 예외 처리는 바꾸지 않는다.
     }

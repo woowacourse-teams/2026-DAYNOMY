@@ -74,6 +74,36 @@ public class PortfolioAnalysisPriceService {
                 matches.size() > 1 ? Status.AMBIGUOUS_ASSET : Status.UNAVAILABLE));
       } else resolved.put(name, matches.getFirst());
     }
+    result.putAll(readResolved(resolved));
+    return result;
+  }
+
+  /** 이름 재검색 없이 검증된 자산 ID로 공통 가격 자료를 읽는다. */
+  public Map<String, PortfolioAnalysisPriceContext> lookupResolved(Map<String, Long> ids) {
+    if (ids.isEmpty()) return Map.of();
+    try {
+      var byId =
+          assets.findAllById(ids.values().stream().distinct().toList()).stream()
+              .collect(Collectors.toMap(Asset::getId, asset -> asset));
+      Map<String, Asset> resolved = new LinkedHashMap<>();
+      ids.forEach(
+          (name, id) -> {
+            var asset = byId.get(id);
+            if (asset != null && asset.getMarket() != null) resolved.put(name, asset);
+          });
+      return readResolved(resolved);
+    } catch (DataAccessException failure) {
+      log.warn("분석 가격 자료 ID 조회 실패: targetCount={}", ids.size());
+      return ids.keySet().stream()
+          .collect(
+              Collectors.toMap(
+                  name -> name,
+                  name -> PortfolioAnalysisPriceContext.unavailable(Status.LOOKUP_FAILED)));
+    }
+  }
+
+  private Map<String, PortfolioAnalysisPriceContext> readResolved(Map<String, Asset> resolved) {
+    Map<String, PortfolioAnalysisPriceContext> result = new LinkedHashMap<>();
     if (resolved.isEmpty()) return result;
     var now = clock.instant();
     var today = now.atZone(ZoneId.of("Asia/Seoul")).toLocalDate();

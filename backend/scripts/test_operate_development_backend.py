@@ -8,6 +8,48 @@ import operate_backend_development as operations
 
 
 class ActiveArtifactTest(unittest.TestCase):
+    def test_batch_audit_requires_old_job_to_span_switch_and_counts_new_overlap(self):
+        old = [(100, 'blue', 'started'), (300, 'blue', 'finished')]
+        good = operations.audit_batch_events(old + [(320, 'green', 'started')], 'blue', 200, 340)
+        self.assertEqual(good['overlapping_new_slot_starts'], 0)
+        self.assertEqual(good['new_slot_starts_through_retirement'], 1)
+        overlap = operations.audit_batch_events(old + [(150, 'green', 'started')], 'blue', 200, 340)
+        self.assertEqual(overlap['overlapping_new_slot_starts'], 1)
+        with self.assertRaisesRegex(RuntimeError, 'spanning the switch'):
+            operations.audit_batch_events(old, 'blue', 310, 340)
+        with self.assertRaisesRegex(RuntimeError, 'spanning the switch'):
+            operations.audit_batch_events(old[:1], 'blue', 200, 340)
+
+    def test_swap_restoration_requires_app_swap_fence_and_memory_headroom(self):
+        for cap, available, message in ((1, 800 * 1024, 'swap disabled'),
+                                        (0, 736 * 1024, 'exceed 736'),
+                                        (0, 737 * 1024, None)):
+            with self.subTest(cap=cap, available=available), tempfile.TemporaryDirectory() as folder:
+                state = Path(folder)
+                (state / 'active-slot').write_text('green\n')
+                artifact = state / 'green.jar'
+                artifact.touch()
+                snapshot = {'memory.swap.max': cap, 'memory.swap.current': 0,
+                            'available_kib': available}
+                with patch.object(operations.deploy_backend, 'STATE', state), \
+                        patch.object(operations, 'current_artifact', return_value=artifact), \
+                        patch.object(operations, 'transition_sample', return_value=snapshot), \
+                        patch.object(operations.deploy_backend, 'command', return_value='123'), \
+                        patch.object(operations.deploy_backend, 'identity', return_value='456'), \
+                        patch.object(operations.deploy_backend, 'probe'), \
+                        patch.object(operations.deploy_backend, 'proxy_probe'), \
+                        patch.object(operations.deploy_backend, 'task_status', return_value={}), \
+                        patch.object(operations.deploy_backend, 'reclaim_development_memory'), \
+                        patch.object(operations.prepare_backend_development_memory, 'ensure_swap') as swap, \
+                        patch.object(Path, 'read_text', side_effect=[
+                            'green', 'green', 'header\n/swapfile-daynomy-dev file 1048572 0 -2', 'green']):
+                    if message:
+                        with self.assertRaisesRegex(RuntimeError, message):
+                            operations.restore_host_swap(artifact)
+                    else:
+                        operations.restore_host_swap(artifact)
+                    self.assertEqual(swap.call_count, 0 if cap else 1)
+
     def test_proxy_repair_preserves_app_owner_and_rolls_back_failed_health(self):
         for status in ('UP','DOWN','RELOAD'):
             with self.subTest(status=status),tempfile.TemporaryDirectory() as folder:

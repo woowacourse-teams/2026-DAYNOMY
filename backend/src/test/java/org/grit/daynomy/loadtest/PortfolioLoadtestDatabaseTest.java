@@ -130,7 +130,7 @@ class PortfolioLoadtestDatabaseTest {
           WHERE a.asset_code LIKE 'SEED%' AND extract(isodow FROM d) <= 5;
         """);
       String sql =
-          Files.readString(Path.of("loadtest/sql/seed-portfolios.sql"))
+          Files.readString(Path.of("../loadtest/portfolio/sql/seed-portfolios.sql"))
               .replace(
                   "-- UPDATE lt_config SET as_of = DATE '2026-10-15';",
                   "UPDATE lt_config SET as_of = DATE '2026-10-13';");

@@ -1,6 +1,8 @@
 # DAYNOMY 메트릭 운영
 
-이 문서는 메트릭 담당 범위만 다룬다. Loki와 로그 수집은 로그 담당 설정을 따른다.
+이 문서는 메트릭 수집·저장·검증을 다룬다. 전체 모니터링 구조는
+[모니터링 시작 문서](README.md), 패널 해석은 [대시보드 안내](docs/dashboards.md),
+Loki 로그는 [로그 조회 문서](docs/logs.md)를 따른다.
 
 ## 데이터 흐름
 
@@ -80,7 +82,7 @@ Webhook URL 자체는 팀원 간에도 공개 채널이나 문서에 남기지 �
 2. Alloy UI 또는 로그에서 `backend`, `node`, `postgres` scrape 성공을 확인한다.
 3. Prometheus에서 `up`, `probe_success`, `pg_up`을 조회한다.
 4. 각 시계열에 `environment`, `service`, `instance` 라벨이 있는지 확인한다.
-5. Grafana에서 `DAYNOMY Metrics Overview`의 dev/prod 전환을 확인한다.
+5. Grafana의 `DAYNOMY · 서버 운영 모니터링`에서 dev/prod 전환과 주요 패널을 확인한다.
 6. dev 백엔드를 중지하여 Down Slack 알림과 복구 Slack 알림을 확인한다.
 7. 같은 dev 장애를 유지해 4시간 뒤에만 반복 알림이 오는지 확인한다. 실제 검증에서
    4시간을 기다리기 어렵다면 dev의 `repeat_interval`을 잠시 `10m`으로 바꿔 검증한 뒤
@@ -121,7 +123,13 @@ Actuator에서는 아래 Prometheus 이름으로 조회한다. 라벨은 고정�
 
 일수는 같은 결과를 재검증한 날도 포함하는 최근 실행의 처리량이며 새 DB 행 수가 아니다. 참가자 트랜잭션이 롤백된 일수는 제외한다. 지표는 프로세스 재시작 때 초기화되며 다음 자동 실행에서 다시 채워진다. 수집이 끝난 과거 주차의 동일 입력 재시도는 확정 버전을 늘리지 않는다.
 
-Grafana `DAYNOMY Metrics Overview`에 대상·성공·실패, 일간 제외 사유, 주간 확정 지연, 달력 누락 패널을 추가했다. prod 경보는 [알림 정책](docs/alert-policy.md)과 [대응 절차](docs/runbook.md)를 따른다. 설정 파일은 배포 및 Prometheus 재적용 후 활성화되므로 로컬 검증과 운영 활성화를 구분한다.
+Grafana `DAYNOMY · 서버 운영 모니터링`에서 대상·성공·실패, 일간 제외 사유,
+주간 확정 지연과 달력 누락을 확인한다. 저장소의
+`grafana/dashboards/metrics-overview.json`은 서버 메트릭 대시보드의 기준본이며 Grafana
+UI 변경과 차이가 생기지 않도록 함께 갱신한다. 패널 해석은
+[대시보드 안내](docs/dashboards.md), prod 경보는 [알림 정책](docs/alert-policy.md)과
+[대응 절차](docs/runbook.md)를 따른다. 설정 파일은 배포 및 Prometheus 재적용 후
+활성화되므로 로컬 검증과 운영 활성화를 구분한다.
 
 규칙 파일과 발생·복구 조건은 `monitoring/prometheus`에서 검증한다.
 
@@ -137,5 +145,5 @@ docker run --rm --entrypoint /bin/promtool -v "$PWD:/rules:ro" -w /rules \
 ## 범위 밖
 
 - 프론트엔드 오류와 성능은 Sentry에서 관리한다.
-- 분산 추적과 로그 기반 알림은 이번 메트릭 범위에 포함하지 않는다.
+- 분산 추적은 Tempo, 로그 조회는 Loki에서 관리한다. 현재 로그 기반 알림은 없다.
 - 실제 운영 장애를 만들지 않고 dev에서만 통제된 장애 훈련을 수행한다.

@@ -38,6 +38,19 @@ class PortfolioAnalysisPriceServiceTest {
   }
 
   @Test
+  void resolvedAliasUsesAssetIdWithoutSearch() {
+    when(assets.findAllById(List.of(1L))).thenReturn(List.of(apple));
+    when(prices.findLatestTwoByAssetIds(anyList()))
+        .thenReturn(
+            List.of(
+                new StockDailyPrice(apple, today.minusDays(3), new BigDecimal("200")),
+                new StockDailyPrice(apple, today, new BigDecimal("180"))));
+    var result = service.lookupResolved(Map.of("별칭", 1L)).get("별칭");
+    assertThat(result.changeRate()).isEqualByComparingTo("-10");
+    verify(assets, never()).searchListedSecurities(anyString(), anySet(), anySet(), any());
+  }
+
+  @Test
   void reusesExactSearchAndBatchedHistoryWithoutPersonalHoldings() {
     when(assets.searchListedSecurities(anyString(), anySet(), anySet(), any()))
         .thenReturn(List.of(apple));

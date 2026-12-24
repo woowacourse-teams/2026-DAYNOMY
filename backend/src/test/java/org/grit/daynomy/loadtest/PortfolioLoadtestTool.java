@@ -34,7 +34,10 @@ import org.grit.daynomy.member.domain.MemberRole;
 public final class PortfolioLoadtestTool {
   static final ObjectMapper JSON =
       JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build();
-  static final Path LOCAL = Path.of("loadtest/.local").toAbsolutePath().normalize();
+  static final Path LOCAL =
+      Path.of(System.getProperty("daynomy.loadtest.local", "loadtest/.local"))
+          .toAbsolutePath()
+          .normalize();
   private static final List<String> TABLES = List.of("holdings", "histories", "snapshots");
   private static final Map<String, String> SQL_TABLES =
       Map.of(
