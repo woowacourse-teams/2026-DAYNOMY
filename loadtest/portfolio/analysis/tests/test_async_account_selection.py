@@ -1,6 +1,7 @@
 """Execute the workflow's account-selection block with synthetic values only."""
 import base64
 import gzip
+import hashlib
 import importlib.util
 import json
 import os
@@ -29,7 +30,7 @@ def encoded(member):
 
 
 class AsyncAccountSelectionTest(unittest.TestCase):
-    def select(self, script=ASYNC_SCRIPT, dedicated=None):
+    def select(self, script=ASYNC_SCRIPT, dedicated=None, split=None):
         original = {
             'PATH': os.defpath, 'K6_SCRIPT': script,
             PREFIX: encoded(111), PREFIX + '_MANIFEST': 'synthetic-shared-manifest',
@@ -37,6 +38,7 @@ class AsyncAccountSelectionTest(unittest.TestCase):
             'PORTFOLIO_ACCOUNTS_JSON_GZ_BASE64': 'synthetic-transaction-accounts',
         }
         original.update({PREFIX + f'_PART_{n:02}': f'synthetic-part-{n}' for n in range(2, 17)})
+        original.update(split or {})
         # Captured output contains only the synthetic environment constructed above.
         capture = 'import json,os; print(json.dumps(dict(os.environ)))'
         command = 'set -Eeuo pipefail\n' + BLOCK + '\n' + shlex.quote(sys.executable) + ' -c ' + shlex.quote(capture)
@@ -67,6 +69,50 @@ class AsyncAccountSelectionTest(unittest.TestCase):
         with self.assertRaises(decoder.AccountSecretError):
             decoder.decode(json.loads(result.stdout))
 
+    def split_fixture(self):
+        value = encoded(222)
+        midpoint = len(value) // 2
+        return value[:midpoint], {
+            DEDICATED + '_PART_02': value[midpoint:],
+            DEDICATED + '_MANIFEST': '2:' + hashlib.sha256(value.encode()).hexdigest(),
+        }
+
+    def test_split_dedicated_accounts_reconstruct_and_clear_dedicated_environment(self):
+        first, split = self.split_fixture()
+        _, result = self.select(dedicated=first, split=split)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        selected = json.loads(result.stdout)
+        self.assertEqual(json.loads(decoder.decode(selected)), [{'memberId': 222}])
+        self.assertFalse(any(key.startswith(DEDICATED) for key in selected))
+        for suffix in ['_MANIFEST'] + [f'_PART_{n:02}' for n in range(2, 17)]:
+            self.assertIn("inputs.scenario == 'portfolio-analysis-async' && secrets." + DEDICATED + suffix, WORKFLOW)
+
+    def test_invalid_split_accounts_do_not_use_shared_parts(self):
+        first, valid = self.split_fixture()
+        variants = {
+            'missing part': {DEDICATED + '_MANIFEST': valid[DEDICATED + '_MANIFEST']},
+            'missing manifest': {DEDICATED + '_PART_02': valid[DEDICATED + '_PART_02']},
+            'mixed part': dict(valid, **{DEDICATED + '_PART_02': encoded(333)}),
+            'invalid manifest': dict(valid, **{DEDICATED + '_MANIFEST': 'invalid'}),
+        }
+        for name, split in variants.items():
+            with self.subTest(name=name):
+                _, result = self.select(dedicated=first, split=split)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                with self.assertRaises(decoder.AccountSecretError):
+                    decoder.decode(json.loads(result.stdout))
+
+    def test_other_scenario_preserves_shared_accounts_with_dedicated_parts_present(self):
+        first, split = self.split_fixture()
+        original, result = self.select(script='loadtest/portfolio/api/get-portfolio.js',
+                                       dedicated=first, split=split)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        selected = json.loads(result.stdout)
+        for key, value in original.items():
+            if not key.startswith(DEDICATED):
+                self.assertEqual(selected[key], value)
+        self.assertFalse(any(key.startswith(DEDICATED) for key in selected))
+
     def test_other_scripts_preserve_all_existing_account_values(self):
         for script in ('portfolio/analysis/portfolio-analysis-v1.js',
                        'portfolio/analysis/portfolio-analysis-v2.js',
@@ -77,7 +123,7 @@ class AsyncAccountSelectionTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 selected = json.loads(result.stdout)
                 for key, value in original.items():
-                    if key != DEDICATED:
+                    if not key.startswith(DEDICATED):
                         self.assertEqual(selected[key], value)
                 self.assertNotIn(DEDICATED, selected)
 

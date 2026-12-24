@@ -126,6 +126,22 @@ jobs:
           K6_PROMETHEUS_RW_TREND_STATS: p(90),p(95),p(99),avg,min,max
           K6_PROMETHEUS_RW_LABELS: environment=dev,service=k6
           K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64: ${{ inputs.scenario == 'portfolio-analysis-async' && secrets.K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64 || '' }}
+          K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_MANIFEST: ${{ inputs.scenario == 'portfolio-analysis-async' && secrets.K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_MANIFEST || '' }}
+          K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_PART_02: ${{ inputs.scenario == 'portfolio-analysis-async' && secrets.K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_PART_02 || '' }}
+          K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_PART_03: ${{ inputs.scenario == 'portfolio-analysis-async' && secrets.K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_PART_03 || '' }}
+          K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_PART_04: ${{ inputs.scenario == 'portfolio-analysis-async' && secrets.K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_PART_04 || '' }}
+          K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_PART_05: ${{ inputs.scenario == 'portfolio-analysis-async' && secrets.K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_PART_05 || '' }}
+          K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_PART_06: ${{ inputs.scenario == 'portfolio-analysis-async' && secrets.K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_PART_06 || '' }}
+          K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_PART_07: ${{ inputs.scenario == 'portfolio-analysis-async' && secrets.K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_PART_07 || '' }}
+          K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_PART_08: ${{ inputs.scenario == 'portfolio-analysis-async' && secrets.K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_PART_08 || '' }}
+          K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_PART_09: ${{ inputs.scenario == 'portfolio-analysis-async' && secrets.K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_PART_09 || '' }}
+          K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_PART_10: ${{ inputs.scenario == 'portfolio-analysis-async' && secrets.K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_PART_10 || '' }}
+          K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_PART_11: ${{ inputs.scenario == 'portfolio-analysis-async' && secrets.K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_PART_11 || '' }}
+          K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_PART_12: ${{ inputs.scenario == 'portfolio-analysis-async' && secrets.K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_PART_12 || '' }}
+          K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_PART_13: ${{ inputs.scenario == 'portfolio-analysis-async' && secrets.K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_PART_13 || '' }}
+          K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_PART_14: ${{ inputs.scenario == 'portfolio-analysis-async' && secrets.K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_PART_14 || '' }}
+          K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_PART_15: ${{ inputs.scenario == 'portfolio-analysis-async' && secrets.K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_PART_15 || '' }}
+          K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_PART_16: ${{ inputs.scenario == 'portfolio-analysis-async' && secrets.K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_PART_16 || '' }}
           K6_ACCOUNTS_JSON_GZ_BASE64: ${{ secrets.K6_ACCOUNTS_JSON_GZ_BASE64 }}
           K6_ACCOUNTS_JSON_GZ_BASE64_MANIFEST: ${{ secrets.K6_ACCOUNTS_JSON_GZ_BASE64_MANIFEST }}
           K6_ACCOUNTS_JSON_GZ_BASE64_PART_02: ${{ secrets.K6_ACCOUNTS_JSON_GZ_BASE64_PART_02 }}
@@ -164,11 +180,18 @@ jobs:
               exit 1
             fi
             export K6_ACCOUNTS_JSON_GZ_BASE64="$K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64"
-            unset K6_ACCOUNTS_JSON_GZ_BASE64_MANIFEST
-            for part in 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16; do
-              unset "K6_ACCOUNTS_JSON_GZ_BASE64_PART_$part"
+            for suffix in MANIFEST PART_02 PART_03 PART_04 PART_05 PART_06 PART_07 PART_08 PART_09 PART_10 PART_11 PART_12 PART_13 PART_14 PART_15 PART_16; do
+              dedicated_name="K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_$suffix"
+              shared_name="K6_ACCOUNTS_JSON_GZ_BASE64_$suffix"
+              unset "$shared_name"
+              if [[ -n "${!dedicated_name:-}" ]]; then
+                export "$shared_name=${!dedicated_name}"
+              fi
             done
           fi
+          for suffix in MANIFEST PART_02 PART_03 PART_04 PART_05 PART_06 PART_07 PART_08 PART_09 PART_10 PART_11 PART_12 PART_13 PART_14 PART_15 PART_16; do
+            unset "K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64_$suffix"
+          done
           unset K6_ASYNC_ACCOUNTS_JSON_GZ_BASE64
           if [[ "${LOAD_FIXTURE_KIND:-}" == portfolio53 ]]; then
             portfolio=true
