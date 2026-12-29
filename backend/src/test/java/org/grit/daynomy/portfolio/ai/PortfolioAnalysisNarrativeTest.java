@@ -15,10 +15,13 @@ import org.grit.daynomy.market.domain.asset.ImpactDirection;
 import org.grit.daynomy.market.domain.asset.ImpactLevel;
 import org.grit.daynomy.portfolio.domain.PortfolioImpactSummary;
 import org.grit.daynomy.portfolio.dto.PortfolioAnalysisResponse;
+import org.grit.daynomy.portfolio.dto.PortfolioAnalysisSourceResponse;
 import org.grit.daynomy.portfolio.dto.PortfolioAssetImpactResponse;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.web.client.RestClient;
 
 class PortfolioAnalysisNarrativeTest {
@@ -135,6 +138,79 @@ class PortfolioAnalysisNarrativeTest {
       assertThatThrownBy(() -> client.summarize(analysis())).isInstanceOf(BusinessException.class);
     }
     assertThat(server.getRequestCount()).isEqualTo(6);
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "공급 확대는 유리하지만 양산 승인 지연은 매출 반영에 부담이 될 수 있어요.",
+        "2026-11-01 대비 2026-11-10 종가 기준 가격이 10% 하락했어요."
+      })
+  void preservesBusinessReasonSeparatelyFromLegacyEffectsOrGroundedPriceExplanation(String effects)
+      throws Exception {
+    String event = "가상기업이 장기 공급 계약을 발표했어요.";
+    String reason = "장기 공급은 매출 기반에 유리하지만 양산 승인 전에는 매출 반영 시점이 불확실해요.";
+    String next = "양산 승인 여부와 실제 공급 개시를 확인해야 해요.";
+    String excerpt = "장기 공급 계약을 체결했으며 공급 개시는 고객의 양산 승인에 달려 있어요.";
+    var supported =
+        new PortfolioAssetImpactResponse(
+            "가상기업",
+            new BigDecimal("100"),
+            ImpactDirection.POSITIVE,
+            ImpactLevel.HIGH,
+            event,
+            effects,
+            next,
+            reason,
+            excerpt,
+            List.of(
+                new PortfolioAnalysisSourceResponse(
+                    "가상 계약 공시", "https://example.com/contract", null, null, excerpt)),
+            1);
+    enqueue(Map.of("impact", "공급 계약의 조건을 함께 살펴봐야 해요.", "priority", "승인 여부를 확인해야 해요."));
+
+    client.summarize(withImpacts(List.of(supported)));
+
+    var request = mapper.readTree(server.takeRequest().getBody().readUtf8());
+    var input = mapper.readTree(request.path("input").get(1).path("content").asText());
+    var asset = input.path("assets").get(0);
+    assertThat(asset.path("event").asText()).isEqualTo(event);
+    assertThat(asset.path("effects").asText()).isEqualTo(effects);
+    assertThat(asset.path("next").asText()).isEqualTo(next);
+    assertThat(asset.path("evidence").get(0).asText()).isEqualTo(excerpt);
+    assertThat(asset.path("reason").asText()).isEqualTo(reason);
+  }
+
+  @Test
+  void doesNotPassWithheldGuidanceAsVerifiedBusinessReason() throws Exception {
+    String guidance = "판단에 필요한 근거를 확인하지 못했어요.";
+    var withheld =
+        new PortfolioAssetImpactResponse(
+            "판단보류기업",
+            new BigDecimal("60"),
+            null,
+            null,
+            guidance,
+            "가격 정보를 확인하지 못했어요.",
+            "공식 자료를 확인해야 해요.",
+            guidance,
+            guidance,
+            List.of(),
+            1);
+    enqueue(Map.of("impact", "확인된 요인은 일부 종목에 한정돼 있어요.", "priority", "보류된 종목부터 확인해야 해요."));
+
+    String summary = client.summarize(withImpacts(List.of(withheld, impact("판단가능기업", "40", true))));
+
+    assertThat(summary).contains("40%에 대해서만 근거를 확보해 전체 영향은 판단을 보류해요.");
+    var request = mapper.readTree(server.takeRequest().getBody().readUtf8());
+    var input = mapper.readTree(request.path("input").get(1).path("content").asText());
+    var asset = input.path("assets").get(0);
+    assertThat(asset.path("direction").asText()).isEqualTo("INSUFFICIENT");
+    assertThat(asset.path("impactLevel").asText()).isEqualTo("UNKNOWN");
+    for (String field : List.of("event", "effects", "next", "reason")) {
+      assertThat(asset.path(field).asText()).as(field).isEmpty();
+    }
+    assertThat(input.toString()).doesNotContain(guidance);
   }
 
   @Test
