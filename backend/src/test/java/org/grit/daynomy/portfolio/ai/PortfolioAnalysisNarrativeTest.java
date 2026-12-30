@@ -208,6 +208,7 @@ class PortfolioAnalysisNarrativeTest {
     assertThat(asset.path("direction").asText()).isEqualTo("INSUFFICIENT");
     assertThat(asset.path("impactLevel").asText()).isEqualTo("UNKNOWN");
     for (String field : List.of("event", "effects", "next", "reason")) {
+      assertThat(asset.has(field)).as(field).isTrue();
       assertThat(asset.path(field).asText()).as(field).isEmpty();
     }
     assertThat(input.toString()).doesNotContain(guidance);
