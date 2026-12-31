@@ -1946,11 +1946,13 @@ class OpenAiPortfolioAnalysisClientTest {
     assertThat(riskSearch.nonRiskRequestCount(server)).isEqualTo(2);
   }
 
-  @Test
-  void failedCorrectionPreservesAlreadyValidOtherAsset() throws Exception {
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(ints = {503, 200})
+  void failedCorrectionPreservesAlreadyValidOtherAsset(int status) throws Exception {
     enqueueOutput(
         withEvidence(validOutput()).replaceFirst("추가 흐름을 확인해야 해요.", "English original.. 해요."));
-    enqueueResponse(new MockResponse().setResponseCode(503));
+    enqueueResponse(
+        new MockResponse().setResponseCode(status).setBody("sensitive-invalid-response"));
     var result = client.analyze(targets());
     assertThat(result.impacts())
         .filteredOn(impact -> impact.assetName().equals("SK하이닉스"))
@@ -1961,6 +1963,118 @@ class OpenAiPortfolioAnalysisClientTest {
         .singleElement()
         .satisfies(impact -> assertThat(impact.direction()).isEqualTo(ImpactDirection.NEUTRAL));
     assertThat(riskSearch.nonRiskRequestCount(server)).isEqualTo(3);
+    assertThat(appender.list)
+        .anySatisfy(
+            event -> {
+              var fields = keyValues(event);
+              assertThat(fields)
+                  .containsEntry("event", "portfolio.analysis.fallback.failed")
+                  .containsEntry("phase", "correction")
+                  .containsEntry("assets", List.of("삼성전자"))
+                  .containsEntry("outcome", "CONTINUE_WITH_EXISTING_RESULT")
+                  .containsEntry("restoredCount", 1L)
+                  .containsEntry("supportedCount", 2L)
+                  .containsEntry("withheldCount", 0L);
+              assertThat(event.getMDCPropertyMap()).containsEntry("batchNumber", "1");
+              if (status == 503) assertThat(fields).containsEntry("httpStatus", 503);
+              else assertThat(fields).containsKey("validationReason");
+              assertThat(fields.toString())
+                  .doesNotContain("sensitive-invalid-response", "test-api-key");
+              assertThat(event.getThrowableProxy()).isNull();
+            });
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"search", "analysis", "correction"})
+  void failedSourceRecoveryLogsDecisionAndPreservesValidAsset(String failureStage)
+      throws Exception {
+    String replacementUrl = "https://example.com/replacement";
+    enqueueOutput(validOutput());
+    enqueueOutput(onlyAsset(validOutput(), "삼성전자"));
+    if (failureStage.equals("search")) {
+      enqueueResponse(new MockResponse().setResponseCode(503));
+      enqueueResponse(new MockResponse().setResponseCode(503));
+    } else {
+      withEvidence(
+          onlyAsset(
+              validOutput().replace("https://example.com/semiconductor", replacementUrl), "삼성전자"));
+      riskSearch.enqueueResponse(sourceResponseFor(List.of("삼성전자"), replacementUrl));
+      if (failureStage.equals("correction"))
+        enqueueOutput(
+            onlyAsset(
+                validOutput().replace("https://example.com/semiconductor", replacementUrl), "삼성전자"),
+            replacementUrl);
+      enqueueResponse(new MockResponse().setResponseCode(503));
+    }
+    org.mockito.Mockito.when(
+            evidenceVerifier.verifyPrepared(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+        .thenAnswer(
+            invocation -> {
+              PortfolioAnalysisResult candidate = invocation.getArgument(0);
+              return new PortfolioAnalysisResult(
+                  "",
+                  candidate.impacts().stream()
+                      .map(
+                          impact ->
+                              impact.assetName().equals("삼성전자")
+                                  ? new PortfolioAnalysisResult.AssetImpactResult(
+                                      impact.assetName(),
+                                      null,
+                                      null,
+                                      "근거를 확인하지 못했어요.",
+                                      "",
+                                      "",
+                                      "",
+                                      "",
+                                      List.of(),
+                                      impact.sortOrder())
+                                  : impact)
+                      .toList(),
+                  candidate.sources());
+            });
+    var result = client.analyze(targets());
+    assertThat(result.impacts())
+        .filteredOn(impact -> impact.assetName().equals("삼성전자"))
+        .singleElement()
+        .satisfies(
+            impact -> {
+              assertThat(impact.direction()).isNull();
+              assertThat(impact.sources()).isEmpty();
+            });
+    assertThat(result.impacts())
+        .filteredOn(impact -> impact.assetName().equals("SK하이닉스"))
+        .singleElement()
+        .satisfies(impact -> assertThat(impact.direction()).isEqualTo(ImpactDirection.NEUTRAL));
+    assertThat(riskSearch.nonRiskRequestCount(server))
+        .isEqualTo(failureStage.equals("correction") ? 6 : 5);
+    assertThat(appender.list)
+        .anySatisfy(
+            event -> {
+              assertThat(keyValues(event))
+                  .containsEntry("event", "portfolio.analysis.fallback.failed")
+                  .containsEntry(
+                      "phase",
+                      failureStage.equals("search")
+                          ? "source_recovery_search"
+                          : "source_recovery_analysis")
+                  .containsEntry("assets", List.of("삼성전자"))
+                  .containsEntry("outcome", "KEEP_EXISTING_RESULT")
+                  .containsEntry("supportedCount", 1L)
+                  .containsEntry("withheldCount", 1L);
+              assertThat(event.getMDCPropertyMap()).containsEntry("batchNumber", "1");
+            });
+    if (failureStage.equals("correction"))
+      assertThat(appender.list)
+          .anySatisfy(
+              event ->
+                  assertThat(keyValues(event))
+                      .containsEntry("event", "portfolio.analysis.fallback.failed")
+                      .containsEntry("phase", "correction")
+                      .containsEntry("outcome", "PROPAGATE_FAILURE")
+                      .containsEntry("httpStatus", 503)
+                      .containsEntry("restoredCount", 0L)
+                      .containsEntry("supportedCount", 0L));
   }
 
   @Test

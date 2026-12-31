@@ -451,10 +451,20 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
                   .toList();
           result = verifiedSummary(retained);
         } catch (RestClientException | BusinessException failedCorrection) {
+          long supportedBefore =
+              result.impacts().stream().filter(impact -> impact.direction() != null).count();
           result = retainVerifiedDescriptions(result, grounded);
-          if (!recoverSources
-              && result.impacts().stream().noneMatch(impact -> impact.direction() != null))
-            throw failedCorrection;
+          long supportedAfter =
+              result.impacts().stream().filter(impact -> impact.direction() != null).count();
+          boolean propagate = !recoverSources && supportedAfter == 0;
+          logFallbackFailure(
+              "correction",
+              retryTargets,
+              failedCorrection,
+              propagate ? "PROPAGATE_FAILURE" : "CONTINUE_WITH_EXISTING_RESULT",
+              result,
+              supportedAfter - supportedBefore);
+          if (propagate) throw failedCorrection;
         }
       }
       if (!retryTargets.isEmpty()) {
@@ -469,6 +479,7 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
                 .filter(target -> !evidence.references(List.of(target)).isEmpty())
                 .toList();
         if (!remaining.isEmpty()) {
+          String recoveryPhase = "source_recovery_search";
           try {
             long recoveryStarted = System.nanoTime();
             var replacement =
@@ -479,6 +490,7 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
                     .filter(target -> !replacement.references(List.of(target)).isEmpty())
                     .toList();
             if (!readable.isEmpty()) {
+              recoveryPhase = "source_recovery_analysis";
               var recovered = requestAnalysis(readable, previousEvidence, replacement, false);
               var replacements =
                   recovered.impacts().stream()
@@ -499,6 +511,8 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
             }
           } catch (RestClientException | BusinessException unavailable) {
             // 대체 원문 복구에 실패해도 이미 검증한 종목은 보존한다.
+            logFallbackFailure(
+                recoveryPhase, remaining, unavailable, "KEEP_EXISTING_RESULT", result, 0);
           }
         }
       }
@@ -577,6 +591,39 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
           .log(LogEvent.PORTFOLIO_ANALYSIS_FAILED.message());
       throw exception;
     }
+  }
+
+  private void logFallbackFailure(
+      String phase,
+      List<PortfolioAnalysisTarget> targets,
+      RuntimeException failure,
+      String outcome,
+      PortfolioAnalysisResult result,
+      long restoredCount) {
+    long supported = result.impacts().stream().filter(impact -> impact.direction() != null).count();
+    var event =
+        log.atWarn()
+            .addKeyValue("event", "portfolio.analysis.fallback.failed")
+            .addKeyValue("phase", phase)
+            .addKeyValue("targetCount", targets.size())
+            .addKeyValue(
+                "assets", targets.stream().map(PortfolioAnalysisTarget::assetName).toList())
+            .addKeyValue("errorType", failure.getClass().getSimpleName())
+            .addKeyValue("outcome", outcome)
+            .addKeyValue("restoredCount", restoredCount)
+            .addKeyValue("supportedCount", supported)
+            .addKeyValue("withheldCount", result.impacts().size() - supported);
+    if (failure instanceof HttpStatusCodeException http)
+      event.addKeyValue("httpStatus", http.getStatusCode().value());
+    if (failure instanceof BusinessException business)
+      event.addKeyValue(
+          "validationReason",
+          failure instanceof InvalidResponseException invalid
+              ? invalid.reason
+              : business.errorCode().code());
+    if (failure instanceof InvalidResponseException invalid)
+      event.addKeyValue("validationField", invalid.field);
+    event.log("포트폴리오 보정·복구 실패 후 처리 결정");
   }
 
   private String call(Map<String, Object> request, String phase) {
