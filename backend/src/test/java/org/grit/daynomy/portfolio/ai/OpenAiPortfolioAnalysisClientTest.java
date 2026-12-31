@@ -1335,6 +1335,15 @@ class OpenAiPortfolioAnalysisClientTest {
 
   @Test
   void retainsEvidenceVerifiedDescriptionsAndLogsStyleFailures() throws Exception {
+    var evidencePhases = new java.util.ArrayList<String>();
+    org.mockito.Mockito.when(
+            evidenceVerifier.verifyPrepared(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+        .thenAnswer(
+            invocation -> {
+              evidencePhases.add(org.slf4j.MDC.get("validationPhase"));
+              return invocation.getArgument(0);
+            });
     String broken =
         withEvidence(validOutput()).replace("추가 흐름을 확인해야 해요.", "English original.. 해요.");
     enqueueOutput(broken);
@@ -1384,6 +1393,34 @@ class OpenAiPortfolioAnalysisClientTest {
                     e -> "portfolio.analysis.ai.call.completed".equals(keyValues(e).get("event")))
                 .map(e -> keyValues(e).get("phase")))
         .containsExactly("source_search", "risk_source_search", "initial", "correction");
+    assertThat(evidencePhases).containsExactly("initial", "correction", "post_correction");
+    assertThat(org.slf4j.MDC.get("validationPhase")).isNull();
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.NullSource
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"outer"})
+  void restoresValidationPhaseWhenEvidenceVerificationThrows(String previous) throws Exception {
+    var context = org.slf4j.MDC.getCopyOfContextMap();
+    try {
+      if (previous == null) org.slf4j.MDC.remove("validationPhase");
+      else org.slf4j.MDC.put("validationPhase", previous);
+      enqueueOutput(validOutput());
+      org.mockito.Mockito.when(
+              evidenceVerifier.verifyPrepared(
+                  org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+          .thenAnswer(
+              invocation -> {
+                assertThat(org.slf4j.MDC.get("validationPhase")).isEqualTo("initial");
+                throw new org.grit.daynomy.common.exception.BusinessException(
+                    ExternalErrorCode.AI_PORTFOLIO_ANALYSIS_FAILED);
+              });
+      assertAnalysisFailed(() -> client.analyze(targets()));
+      assertThat(org.slf4j.MDC.get("validationPhase")).isEqualTo(previous);
+    } finally {
+      if (context == null) org.slf4j.MDC.clear();
+      else org.slf4j.MDC.setContextMap(context);
+    }
   }
 
   @Test

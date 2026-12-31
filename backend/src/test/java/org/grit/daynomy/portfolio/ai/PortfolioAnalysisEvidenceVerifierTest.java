@@ -22,6 +22,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 class PortfolioAnalysisEvidenceVerifierTest {
+  private final ch.qos.logback.classic.Logger logger =
+      (ch.qos.logback.classic.Logger)
+          org.slf4j.LoggerFactory.getLogger(PortfolioAnalysisEvidenceVerifier.class);
+  private final ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>
+      appender = new ch.qos.logback.core.read.ListAppender<>();
+  private ch.qos.logback.classic.Level originalLevel;
   private final PortfolioAnalysisDocumentClient documents =
       mock(
           PortfolioAnalysisDocumentClient.class,
@@ -35,11 +41,18 @@ class PortfolioAnalysisEvidenceVerifierTest {
 
   @BeforeEach
   void fetchesThroughTheSharedDocumentLoader() {
+    originalLevel = logger.getLevel();
+    logger.setLevel(ch.qos.logback.classic.Level.INFO);
+    appender.start();
+    logger.addAppender(appender);
     when(documents.fetchAll(org.mockito.ArgumentMatchers.anyList())).thenCallRealMethod();
   }
 
   @org.junit.jupiter.api.AfterEach
   void closesDocumentLoader() throws Exception {
+    logger.detachAppender(appender);
+    logger.setLevel(originalLevel);
+    appender.stop();
     org.mockito.Mockito.doCallRealMethod().when(documents).close();
     documents.close();
   }
@@ -335,6 +348,16 @@ class PortfolioAnalysisEvidenceVerifierTest {
     var rejected =
         verifier.verify(new PortfolioAnalysisResult("", List.of(falseClaim), impact.sources()));
     assertThat(rejected.impacts().getFirst().direction()).isNull();
+    assertThat(appender.list)
+        .filteredOn(
+            event ->
+                "portfolio.analysis.asset.evidence.rejected".equals(fields(event).get("event")))
+        .singleElement()
+        .satisfies(
+            event ->
+                assertThat(fields(event))
+                    .containsEntry("validationAssetName", "삼성전자")
+                    .containsEntry("validationReason", "PERIOD_UNVERIFIED"));
   }
 
   @Test
@@ -361,6 +384,84 @@ class PortfolioAnalysisEvidenceVerifierTest {
     assertThat(result.impacts()).allSatisfy(impact -> assertThat(impact.direction()).isNotNull());
     verify(documents).fetch(eq(source.url()), any());
     verify(documents).fetch(eq(second.url()), any());
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(
+      strings = {"initial", "correction", "post_correction"})
+  void logsRejectedAssetsWithTheirPhaseAndKeepsValidAndWithheldResults(String phase) {
+    var context = org.slf4j.MDC.getCopyOfContextMap();
+    try {
+      org.slf4j.MDC.put("requestId", "test-request");
+      org.slf4j.MDC.put("batchNumber", "1");
+      org.slf4j.MDC.put("validationPhase", phase);
+      var withheld =
+          new PortfolioAnalysisResult.AssetImpactResult(
+              "보류기업", null, null, "", "", "", "", "", List.of(), 4);
+      var result =
+          verifier.verifyPrepared(
+              new PortfolioAnalysisResult(
+                  "",
+                  List.of(
+                      impact("근거누락기업", List.of(), 1),
+                      impact(
+                          "원문실패기업",
+                          List.of(
+                              new PortfolioAnalysisResult.Source(
+                                  "Unavailable", "https://example.com/unavailable")),
+                          2),
+                      impact("정상기업", List.of(source), 3),
+                      withheld),
+                  List.of(source)),
+              Map.of(
+                  source.url(),
+                  new PortfolioAnalysisSourceDocument("Results", "Demand fell.", date)));
+      assertThat(result.impacts())
+          .filteredOn(impact -> impact.assetName().equals("정상기업"))
+          .singleElement()
+          .satisfies(impact -> assertThat(impact.direction()).isEqualTo(ImpactDirection.NEGATIVE));
+      assertThat(result.impacts())
+          .filteredOn(impact -> !impact.assetName().equals("정상기업"))
+          .hasSize(3)
+          .allSatisfy(impact -> assertThat(impact.direction()).isNull());
+      var rejections =
+          appender.list.stream()
+              .filter(
+                  event ->
+                      "portfolio.analysis.asset.evidence.rejected"
+                          .equals(fields(event).get("event")))
+              .toList();
+      assertThat(rejections).hasSize(2);
+      assertThat(rejections.stream().map(PortfolioAnalysisEvidenceVerifierTest::fields))
+          .anySatisfy(
+              values ->
+                  assertThat(values)
+                      .containsEntry("validationAssetName", "근거누락기업")
+                      .containsEntry("validationReason", "SOURCE_MISSING"))
+          .anySatisfy(
+              values ->
+                  assertThat(values)
+                      .containsEntry("validationAssetName", "원문실패기업")
+                      .containsEntry("validationReason", "SOURCE_UNAVAILABLE"));
+      assertThat(appender.list)
+          .allSatisfy(
+              event -> {
+                assertThat(event.getMDCPropertyMap())
+                    .containsEntry("requestId", "test-request")
+                    .containsEntry("batchNumber", "1")
+                    .containsEntry("validationPhase", phase);
+                assertThat(fields(event).toString())
+                    .doesNotContain(source.url(), source.factQuote(), source.excerpt());
+              });
+    } finally {
+      if (context == null) org.slf4j.MDC.clear();
+      else org.slf4j.MDC.setContextMap(context);
+    }
+  }
+
+  private static Map<String, Object> fields(ch.qos.logback.classic.spi.ILoggingEvent event) {
+    return event.getKeyValuePairs().stream()
+        .collect(java.util.stream.Collectors.toMap(pair -> pair.key, pair -> pair.value));
   }
 
   private PortfolioAnalysisResult.AssetImpactResult impact(

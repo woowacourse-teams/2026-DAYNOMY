@@ -28,6 +28,7 @@ import org.grit.daynomy.portfolio.domain.PortfolioAnalysisPriceContext;
 import org.grit.daynomy.portfolio.domain.PortfolioAnalysisSourcePolicy;
 import org.grit.daynomy.portfolio.exception.PortfolioErrorCode;
 import org.grit.daynomy.portfolio.service.PortfolioGroundedInputService;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
@@ -327,7 +328,7 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
       PortfolioAnalysisResult result =
           parseAnalysis(output, targets, true, List.of(), "initial", true);
       var draftFacts = parseAnalysis(output, targets, true, List.of(), "initial", false);
-      var grounded = evidenceVerifier.verifyPrepared(draftFacts, evidence.documents());
+      var grounded = verifyEvidence(draftFacts, evidence, "initial");
       var invalidFacts =
           draftFacts.impacts().stream()
               .filter(impact -> impact.direction() != null)
@@ -435,7 +436,7 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
               parseAnalysis(correctedOutput, retryTargets, true, List.of(), "correction", false);
           corrected =
               retainVerifiedDescriptions(
-                  corrected, evidenceVerifier.verifyPrepared(correctedFacts, evidence.documents()));
+                  corrected, verifyEvidence(correctedFacts, evidence, "correction"));
           Map<String, PortfolioAnalysisResult.AssetImpactResult> replacements =
               corrected.impacts().stream()
                   .collect(
@@ -469,7 +470,7 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
       }
       if (!retryTargets.isEmpty()) {
         result = retainVerifiedDescriptions(result, grounded);
-        result = evidenceVerifier.verifyPrepared(result, evidence.documents());
+        result = verifyEvidence(result, evidence, "post_correction");
       }
       if (recoverSources) {
         var remaining =
@@ -590,6 +591,18 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
               exception instanceof InvalidResponseException invalid ? invalid.field : "")
           .log(LogEvent.PORTFOLIO_ANALYSIS_FAILED.message());
       throw exception;
+    }
+  }
+
+  private PortfolioAnalysisResult verifyEvidence(
+      PortfolioAnalysisResult result, PortfolioAnalysisEvidence evidence, String phase) {
+    String previous = MDC.get("validationPhase");
+    try {
+      MDC.put("validationPhase", phase);
+      return evidenceVerifier.verifyPrepared(result, evidence.documents());
+    } finally {
+      if (previous == null) MDC.remove("validationPhase");
+      else MDC.put("validationPhase", previous);
     }
   }
 

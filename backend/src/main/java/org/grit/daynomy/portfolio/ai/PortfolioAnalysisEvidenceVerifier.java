@@ -103,6 +103,11 @@ public class PortfolioAnalysisEvidenceVerifier {
       }
       rejected++;
       rejectionReasons.merge(failure, 1, Integer::sum);
+      log.atInfo()
+          .addKeyValue("event", "portfolio.analysis.asset.evidence.rejected")
+          .addKeyValue("validationAssetName", impact.assetName())
+          .addKeyValue("validationReason", failure)
+          .log("종목 원문·사실 검증 실패로 판단 보류");
       String message = "원문과 사건 시점을 확인하지 못해 판단을 보류했어요.";
       impacts.add(
           new PortfolioAnalysisResult.AssetImpactResult(
