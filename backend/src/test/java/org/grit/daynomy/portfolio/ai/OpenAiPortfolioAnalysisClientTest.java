@@ -142,7 +142,7 @@ class OpenAiPortfolioAnalysisClientTest {
     assertThat(result.sources())
         .containsExactly(source("반도체 산업 동향", "https://example.com/semiconductor"));
 
-    ILoggingEvent completedLog = appender.list.getLast();
+    ILoggingEvent completedLog = lastLog("portfolio.analysis.completed");
     assertThat(completedLog.getLevel()).isEqualTo(Level.INFO);
     assertThat(completedLog.getFormattedMessage())
         .isEqualTo(LogEvent.PORTFOLIO_ANALYSIS_COMPLETED.message());
@@ -417,7 +417,7 @@ class OpenAiPortfolioAnalysisClientTest {
     enqueueOutput("{\"invalid\":[]}");
 
     assertAnalysisFailed(() -> client.analyze(targets()));
-    assertThat(keyValues(appender.list.getLast()))
+    assertThat(keyValues(lastLog("portfolio.analysis.failed")))
         .containsEntry("validationReason", "MISSING_SOURCE_ASSET")
         .containsEntry("model", "test-model");
   }
@@ -515,6 +515,7 @@ class OpenAiPortfolioAnalysisClientTest {
               assertThat(impact.outlook()).isEmpty();
             });
     assertThat(result.sources()).isEmpty();
+    assertAssetOutcomes(Map.of("삼성전자", "WITHHELD", "SK하이닉스", "WITHHELD"));
     assertThat(riskSearch.nonRiskRequestCount(server)).isEqualTo(1);
   }
 
@@ -550,8 +551,9 @@ class OpenAiPortfolioAnalysisClientTest {
             .setBody(responseBody));
 
     assertAnalysisFailed(() -> client.analyze(targets()));
+    assertAssetOutcomes(Map.of("삼성전자", "FAILED", "SK하이닉스", "FAILED"));
 
-    ILoggingEvent failedLog = appender.list.getLast();
+    ILoggingEvent failedLog = lastLog("portfolio.analysis.failed");
     assertThat(failedLog.getLevel()).isEqualTo(Level.WARN);
     assertThat(failedLog.getFormattedMessage())
         .isEqualTo(LogEvent.PORTFOLIO_ANALYSIS_FAILED.message())
@@ -825,6 +827,7 @@ class OpenAiPortfolioAnalysisClientTest {
             .replace("\"impactLevel\": \"LOW\"", "\"impactLevel\": null"));
     var result = client.analyze(targets());
     assertThat(result.sources()).isEmpty();
+    assertAssetOutcomes(Map.of("삼성전자", "WITHHELD", "SK하이닉스", "WITHHELD"));
     assertThat(riskSearch.nonRiskRequestCount(server)).isEqualTo(1);
     assertThat(result.overallImpact()).contains("최근 90일 자료에서 판단 근거를 확인하지 못했어요");
     assertThat(result.impacts())
@@ -1775,7 +1778,7 @@ class OpenAiPortfolioAnalysisClientTest {
             .setBody(
                 "{\"id\":\"resp_test123\",\"output\":[],\"private\":\"secret-portfolio-content\"}"));
     assertAnalysisFailed(() -> client.analyze(targets()));
-    var event = appender.list.getLast();
+    var event = lastLog("portfolio.analysis.failed");
     assertThat(keyValues(event)).containsEntry("validationReason", "SEARCH_NOT_COMPLETED");
     assertThat(appender.list)
         .anySatisfy(
@@ -1991,6 +1994,7 @@ class OpenAiPortfolioAnalysisClientTest {
     enqueueResponse(
         new MockResponse().setResponseCode(status).setBody("sensitive-invalid-response"));
     var result = client.analyze(targets());
+    assertAssetOutcomes(Map.of("삼성전자", "SUPPORTED", "SK하이닉스", "SUPPORTED"));
     assertThat(result.impacts())
         .filteredOn(impact -> impact.assetName().equals("SK하이닉스"))
         .singleElement()
@@ -2071,6 +2075,7 @@ class OpenAiPortfolioAnalysisClientTest {
                   candidate.sources());
             });
     var result = client.analyze(targets());
+    assertAssetOutcomes(Map.of("삼성전자", "WITHHELD", "SK하이닉스", "SUPPORTED"));
     assertThat(result.impacts())
         .filteredOn(impact -> impact.assetName().equals("삼성전자"))
         .singleElement()
@@ -2201,6 +2206,37 @@ class OpenAiPortfolioAnalysisClientTest {
             PortfolioRiskSearchStub.takeNonRiskRequest(server).getBody().readUtf8());
     assertThat(recovery.path("input").toString()).contains("삼성전자").doesNotContain("SK하이닉스");
     assertThat(recovery.path("tools").toString()).doesNotContain("blocked_domains");
+  }
+
+  private ILoggingEvent lastLog(String name) {
+    return appender.list.stream()
+        .filter(event -> name.equals(keyValues(event).get("event")))
+        .toList()
+        .getLast();
+  }
+
+  private void assertAssetOutcomes(Map<String, String> expected) {
+    var completed =
+        appender.list.stream()
+            .filter(
+                event -> "portfolio.analysis.asset.completed".equals(keyValues(event).get("event")))
+            .toList();
+    assertThat(completed)
+        .hasSize(expected.size())
+        .allSatisfy(
+            event -> {
+              assertThat(keyValues(event)).containsEntry("scope", "batch");
+              assertThat(event.getMDCPropertyMap()).containsEntry("batchNumber", "1");
+              assertThat(keyValues(event).toString())
+                  .doesNotContain("test-api-key", "sensitive-response");
+            });
+    assertThat(
+            completed.stream()
+                .collect(
+                    Collectors.toMap(
+                        event -> keyValues(event).get("assetName").toString(),
+                        event -> keyValues(event).get("outcome").toString())))
+        .isEqualTo(expected);
   }
 
   private PortfolioAnalysisEvidenceVerifier acceptingVerifier() {

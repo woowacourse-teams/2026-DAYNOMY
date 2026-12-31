@@ -195,10 +195,13 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
     return PortfolioAnalysisBatches.analyze(
         prepared,
         batch -> {
+          PortfolioAnalysisResult result = null;
           try {
-            if (batch.stream().allMatch(t -> t.context() != null))
-              return requestStored(batch, previousEvidence);
-            return requestAnalysis(batch, previousEvidence);
+            result =
+                batch.stream().allMatch(t -> t.context() != null)
+                    ? requestStored(batch, previousEvidence)
+                    : requestAnalysis(batch, previousEvidence);
+            return result;
           } catch (BusinessException failure) {
             if (Thread.currentThread().isInterrupted()
                 || !List.of(
@@ -207,27 +210,53 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
                         PortfolioErrorCode.PORTFOLIO_ANALYSIS_RISK_SEARCH_FAILED)
                     .contains(failure.errorCode())) throw failure;
             // 확인 실패는 '새 소식 없음'이나 '반대 근거 없음'이 아니다. 다른 종목의 결과는 보존한다.
-            return verifiedSummary(
-                batch.stream()
-                    .map(
-                        target ->
-                            new PortfolioAnalysisResult.AssetImpactResult(
-                                target.assetName(),
-                                null,
-                                null,
-                                "자료를 확인하지 못해 판단을 보류했어요.",
-                                "",
-                                "",
-                                "근거 원문을 확인한 뒤 다시 분석해야 해요.",
-                                "",
-                                List.of(),
-                                0,
-                                null,
-                                false))
-                    .toList());
+            result =
+                verifiedSummary(
+                    batch.stream()
+                        .map(
+                            target ->
+                                new PortfolioAnalysisResult.AssetImpactResult(
+                                    target.assetName(),
+                                    null,
+                                    null,
+                                    "자료를 확인하지 못해 판단을 보류했어요.",
+                                    "",
+                                    "",
+                                    "근거 원문을 확인한 뒤 다시 분석해야 해요.",
+                                    "",
+                                    List.of(),
+                                    0,
+                                    null,
+                                    false))
+                        .toList());
+            return result;
+          } finally {
+            logAssetOutcomes(batch, result);
           }
         },
         batchSize);
+  }
+
+  private void logAssetOutcomes(
+      List<PortfolioAnalysisTarget> targets, PortfolioAnalysisResult result) {
+    for (var target : targets) {
+      var impact =
+          result == null
+              ? null
+              : result.impacts().stream()
+                  .filter(value -> value.assetName().equals(target.assetName()))
+                  .findFirst()
+                  .orElse(null);
+      String outcome =
+          impact == null ? "FAILED" : impact.direction() == null ? "WITHHELD" : "SUPPORTED";
+      var event = impact == null ? log.atWarn() : log.atInfo();
+      event
+          .addKeyValue("event", "portfolio.analysis.asset.completed")
+          .addKeyValue("scope", "batch")
+          .addKeyValue("assetName", target.assetName())
+          .addKeyValue("outcome", outcome)
+          .log("종목 분석 묶음 내 최종 처리 결과");
+    }
   }
 
   private PortfolioAnalysisResult requestStored(

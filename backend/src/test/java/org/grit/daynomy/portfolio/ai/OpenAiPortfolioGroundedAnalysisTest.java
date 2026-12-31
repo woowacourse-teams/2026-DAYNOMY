@@ -15,6 +15,12 @@ import org.junit.jupiter.api.*;
 import org.springframework.web.client.RestClient;
 
 class OpenAiPortfolioGroundedAnalysisTest {
+  private final ch.qos.logback.classic.Logger logger =
+      (ch.qos.logback.classic.Logger)
+          org.slf4j.LoggerFactory.getLogger(OpenAiPortfolioAnalysisClient.class);
+  private final ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>
+      appender = new ch.qos.logback.core.read.ListAppender<>();
+  private ch.qos.logback.classic.Level originalLevel;
   private final MockWebServer server = new MockWebServer();
   private final ObjectMapper mapper = new ObjectMapper();
   private final PortfolioAnalysisDocumentClient documents =
@@ -23,6 +29,10 @@ class OpenAiPortfolioGroundedAnalysisTest {
 
   @BeforeEach
   void setup() throws Exception {
+    originalLevel = logger.getLevel();
+    logger.setLevel(ch.qos.logback.classic.Level.INFO);
+    appender.start();
+    logger.addAppender(appender);
     server.start();
     client =
         new OpenAiPortfolioAnalysisClient(
@@ -37,6 +47,9 @@ class OpenAiPortfolioGroundedAnalysisTest {
 
   @AfterEach
   void close() throws Exception {
+    logger.detachAppender(appender);
+    logger.setLevel(originalLevel);
+    appender.stop();
     server.shutdown();
   }
 
@@ -44,6 +57,7 @@ class OpenAiPortfolioGroundedAnalysisTest {
   void analyzesStoredQuotesAndPriceWithoutSearchOrRefetchAndRetainsMissingAsset() throws Exception {
     enqueue(1);
     var result = client.analyze(List.of(target("Acme", true), target("Missing", false)));
+    assertAssetOutcomes(Map.of("Acme", "SUPPORTED", "Missing", "WITHHELD"));
     assertThat(result.impacts()).hasSize(2);
     assertThat(result.impacts().getFirst().direction()).isNotNull();
     assertThat(result.impacts().getFirst().sources().getFirst().factQuote())
@@ -76,11 +90,27 @@ class OpenAiPortfolioGroundedAnalysisTest {
   @Test
   void missingStoredEvidenceDoesNotClaimNoNewNewsOrMakeAnAiCall() {
     var result = client.refresh(List.of(target("Acme", false)), "[]");
+    assertAssetOutcomes(Map.of("Acme", "WITHHELD"));
     assertThat(result.impacts().getFirst().direction()).isNull();
     assertThat(result.impacts().getFirst().noNewNews()).isFalse();
     assertThat(result.impacts().getFirst().expectedReaction()).contains("10% 하락", "USD");
     assertThat(server.getRequestCount()).isZero();
     verifyNoInteractions(documents);
+  }
+
+  private void assertAssetOutcomes(Map<String, String> expected) {
+    var outcomes = new LinkedHashMap<String, String>();
+    for (var event : appender.list) {
+      var fields =
+          event.getKeyValuePairs().stream()
+              .collect(java.util.stream.Collectors.toMap(pair -> pair.key, pair -> pair.value));
+      if (!"portfolio.analysis.asset.completed".equals(fields.get("event"))) continue;
+      assertThat(fields).containsEntry("scope", "batch");
+      assertThat(event.getMDCPropertyMap()).containsEntry("batchNumber", "1");
+      assertThat(outcomes.put(fields.get("assetName").toString(), fields.get("outcome").toString()))
+          .isNull();
+    }
+    assertThat(outcomes).isEqualTo(expected);
   }
 
   @Test
