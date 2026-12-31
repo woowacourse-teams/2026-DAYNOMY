@@ -2026,9 +2026,18 @@ class OpenAiPortfolioAnalysisClientTest {
   }
 
   @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.ValueSource(strings = {"search", "analysis", "correction"})
-  void failedSourceRecoveryLogsDecisionAndPreservesValidAsset(String failureStage)
-      throws Exception {
+  @org.junit.jupiter.params.provider.CsvSource(
+      value = {
+        "search,NONE",
+        "search,parent",
+        "analysis,NONE",
+        "analysis,parent",
+        "correction,NONE",
+        "correction,parent"
+      },
+      nullValues = "NONE")
+  void failedSourceRecoveryLogsDecisionAndPreservesValidAsset(
+      String failureStage, String previousStage) throws Exception {
     String replacementUrl = "https://example.com/replacement";
     enqueueOutput(validOutput());
     enqueueOutput(onlyAsset(validOutput(), "삼성전자"));
@@ -2074,7 +2083,7 @@ class OpenAiPortfolioAnalysisClientTest {
                       .toList(),
                   candidate.sources());
             });
-    var result = client.analyze(targets());
+    var result = analyzeWithStage(previousStage);
     assertAssetOutcomes(Map.of("삼성전자", "WITHHELD", "SK하이닉스", "SUPPORTED"));
     assertThat(result.impacts())
         .filteredOn(impact -> impact.assetName().equals("삼성전자"))
@@ -2105,18 +2114,22 @@ class OpenAiPortfolioAnalysisClientTest {
                   .containsEntry("supportedCount", 1L)
                   .containsEntry("withheldCount", 1L);
               assertThat(event.getMDCPropertyMap()).containsEntry("batchNumber", "1");
+              assertThat(event.getMDCPropertyMap().get("analysisStage")).isEqualTo(previousStage);
             });
     if (failureStage.equals("correction"))
       assertThat(appender.list)
           .anySatisfy(
-              event ->
-                  assertThat(keyValues(event))
-                      .containsEntry("event", "portfolio.analysis.fallback.failed")
-                      .containsEntry("phase", "correction")
-                      .containsEntry("outcome", "PROPAGATE_FAILURE")
-                      .containsEntry("httpStatus", 503)
-                      .containsEntry("restoredCount", 0L)
-                      .containsEntry("supportedCount", 0L));
+              event -> {
+                assertThat(event.getMDCPropertyMap())
+                    .containsEntry("analysisStage", "source_recovery");
+                assertThat(keyValues(event))
+                    .containsEntry("event", "portfolio.analysis.fallback.failed")
+                    .containsEntry("phase", "correction")
+                    .containsEntry("outcome", "PROPAGATE_FAILURE")
+                    .containsEntry("httpStatus", 503)
+                    .containsEntry("restoredCount", 0L)
+                    .containsEntry("supportedCount", 0L);
+              });
   }
 
   @Test
@@ -2140,9 +2153,11 @@ class OpenAiPortfolioAnalysisClientTest {
   }
 
   @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
-  void serverRejectedAssetUsesAnotherSourceAndMustPassTheSameVerifier(boolean replacementAccepted)
-      throws Exception {
+  @org.junit.jupiter.params.provider.CsvSource(
+      value = {"true,NONE", "true,parent", "false,NONE", "false,parent"},
+      nullValues = "NONE")
+  void serverRejectedAssetUsesAnotherSourceAndMustPassTheSameVerifier(
+      boolean replacementAccepted, String previousStage) throws Exception {
     String originalUrl = "https://example.com/semiconductor";
     String replacementUrl = "https://example.com/another-announcement";
     enqueueOutput(validOutput());
@@ -2156,6 +2171,14 @@ class OpenAiPortfolioAnalysisClientTest {
         .thenAnswer(
             invocation -> {
               PortfolioAnalysisResult candidate = invocation.getArgument(0);
+              boolean recovery =
+                  candidate.impacts().stream()
+                      .flatMap(impact -> impact.sources().stream())
+                      .anyMatch(source -> source.url().equals(replacementUrl));
+              assertThat(org.slf4j.MDC.get("analysisStage"))
+                  .isEqualTo(recovery ? "source_recovery" : previousStage);
+              assertThat(org.slf4j.MDC.get("validationPhase"))
+                  .isIn("initial", "correction", "post_correction");
               return new PortfolioAnalysisResult(
                   "",
                   candidate.impacts().stream()
@@ -2181,7 +2204,7 @@ class OpenAiPortfolioAnalysisClientTest {
                       .toList(),
                   candidate.sources());
             });
-    var result = client.analyze(targets());
+    var result = analyzeWithStage(previousStage);
     assertThat(result.impacts())
         .filteredOn(impact -> impact.assetName().equals("삼성전자"))
         .singleElement()
@@ -2206,6 +2229,28 @@ class OpenAiPortfolioAnalysisClientTest {
             PortfolioRiskSearchStub.takeNonRiskRequest(server).getBody().readUtf8());
     assertThat(recovery.path("input").toString()).contains("삼성전자").doesNotContain("SK하이닉스");
     assertThat(recovery.path("tools").toString()).doesNotContain("blocked_domains");
+  }
+
+  private PortfolioAnalysisResult analyzeWithStage(String previousStage) {
+    var context = org.slf4j.MDC.getCopyOfContextMap();
+    try {
+      if (previousStage == null) org.slf4j.MDC.remove("analysisStage");
+      else org.slf4j.MDC.put("analysisStage", previousStage);
+      var result = client.analyze(targets());
+      assertThat(org.slf4j.MDC.get("analysisStage")).isEqualTo(previousStage);
+      assertThat(appender.list)
+          .filteredOn(
+              event -> "portfolio.analysis.asset.completed".equals(keyValues(event).get("event")))
+          .isNotEmpty()
+          .allSatisfy(
+              event ->
+                  assertThat(event.getMDCPropertyMap().get("analysisStage"))
+                      .isEqualTo(previousStage));
+      return result;
+    } finally {
+      if (context == null) org.slf4j.MDC.clear();
+      else org.slf4j.MDC.setContextMap(context);
+    }
   }
 
   private ILoggingEvent lastLog(String name) {

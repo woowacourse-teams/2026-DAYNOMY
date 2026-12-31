@@ -521,7 +521,15 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
                     .toList();
             if (!readable.isEmpty()) {
               recoveryPhase = "source_recovery_analysis";
-              var recovered = requestAnalysis(readable, previousEvidence, replacement, false);
+              String previousStage = MDC.get("analysisStage");
+              PortfolioAnalysisResult recovered;
+              try {
+                MDC.put("analysisStage", "source_recovery");
+                recovered = requestAnalysis(readable, previousEvidence, replacement, false);
+              } finally {
+                if (previousStage == null) MDC.remove("analysisStage");
+                else MDC.put("analysisStage", previousStage);
+              }
               var replacements =
                   recovered.impacts().stream()
                       .filter(impact -> impact.direction() != null)
