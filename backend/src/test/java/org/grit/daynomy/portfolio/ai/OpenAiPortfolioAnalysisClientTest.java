@@ -142,7 +142,7 @@ class OpenAiPortfolioAnalysisClientTest {
     assertThat(result.sources())
         .containsExactly(source("반도체 산업 동향", "https://example.com/semiconductor"));
 
-    ILoggingEvent completedLog = appender.list.getLast();
+    ILoggingEvent completedLog = lastLog("portfolio.analysis.completed");
     assertThat(completedLog.getLevel()).isEqualTo(Level.INFO);
     assertThat(completedLog.getFormattedMessage())
         .isEqualTo(LogEvent.PORTFOLIO_ANALYSIS_COMPLETED.message());
@@ -417,7 +417,7 @@ class OpenAiPortfolioAnalysisClientTest {
     enqueueOutput("{\"invalid\":[]}");
 
     assertAnalysisFailed(() -> client.analyze(targets()));
-    assertThat(keyValues(appender.list.getLast()))
+    assertThat(keyValues(lastLog("portfolio.analysis.failed")))
         .containsEntry("validationReason", "MISSING_SOURCE_ASSET")
         .containsEntry("model", "test-model");
   }
@@ -515,6 +515,7 @@ class OpenAiPortfolioAnalysisClientTest {
               assertThat(impact.outlook()).isEmpty();
             });
     assertThat(result.sources()).isEmpty();
+    assertAssetOutcomes(Map.of("삼성전자", "WITHHELD", "SK하이닉스", "WITHHELD"));
     assertThat(riskSearch.nonRiskRequestCount(server)).isEqualTo(1);
   }
 
@@ -550,8 +551,9 @@ class OpenAiPortfolioAnalysisClientTest {
             .setBody(responseBody));
 
     assertAnalysisFailed(() -> client.analyze(targets()));
+    assertAssetOutcomes(Map.of("삼성전자", "FAILED", "SK하이닉스", "FAILED"));
 
-    ILoggingEvent failedLog = appender.list.getLast();
+    ILoggingEvent failedLog = lastLog("portfolio.analysis.failed");
     assertThat(failedLog.getLevel()).isEqualTo(Level.WARN);
     assertThat(failedLog.getFormattedMessage())
         .isEqualTo(LogEvent.PORTFOLIO_ANALYSIS_FAILED.message())
@@ -825,6 +827,7 @@ class OpenAiPortfolioAnalysisClientTest {
             .replace("\"impactLevel\": \"LOW\"", "\"impactLevel\": null"));
     var result = client.analyze(targets());
     assertThat(result.sources()).isEmpty();
+    assertAssetOutcomes(Map.of("삼성전자", "WITHHELD", "SK하이닉스", "WITHHELD"));
     assertThat(riskSearch.nonRiskRequestCount(server)).isEqualTo(1);
     assertThat(result.overallImpact()).contains("최근 90일 자료에서 판단 근거를 확인하지 못했어요");
     assertThat(result.impacts())
@@ -1335,6 +1338,15 @@ class OpenAiPortfolioAnalysisClientTest {
 
   @Test
   void retainsEvidenceVerifiedDescriptionsAndLogsStyleFailures() throws Exception {
+    var evidencePhases = new java.util.ArrayList<String>();
+    org.mockito.Mockito.when(
+            evidenceVerifier.verifyPrepared(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+        .thenAnswer(
+            invocation -> {
+              evidencePhases.add(org.slf4j.MDC.get("validationPhase"));
+              return invocation.getArgument(0);
+            });
     String broken =
         withEvidence(validOutput()).replace("추가 흐름을 확인해야 해요.", "English original.. 해요.");
     enqueueOutput(broken);
@@ -1384,6 +1396,34 @@ class OpenAiPortfolioAnalysisClientTest {
                     e -> "portfolio.analysis.ai.call.completed".equals(keyValues(e).get("event")))
                 .map(e -> keyValues(e).get("phase")))
         .containsExactly("source_search", "risk_source_search", "initial", "correction");
+    assertThat(evidencePhases).containsExactly("initial", "correction", "post_correction");
+    assertThat(org.slf4j.MDC.get("validationPhase")).isNull();
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.NullSource
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"outer"})
+  void restoresValidationPhaseWhenEvidenceVerificationThrows(String previous) throws Exception {
+    var context = org.slf4j.MDC.getCopyOfContextMap();
+    try {
+      if (previous == null) org.slf4j.MDC.remove("validationPhase");
+      else org.slf4j.MDC.put("validationPhase", previous);
+      enqueueOutput(validOutput());
+      org.mockito.Mockito.when(
+              evidenceVerifier.verifyPrepared(
+                  org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+          .thenAnswer(
+              invocation -> {
+                assertThat(org.slf4j.MDC.get("validationPhase")).isEqualTo("initial");
+                throw new org.grit.daynomy.common.exception.BusinessException(
+                    ExternalErrorCode.AI_PORTFOLIO_ANALYSIS_FAILED);
+              });
+      assertAnalysisFailed(() -> client.analyze(targets()));
+      assertThat(org.slf4j.MDC.get("validationPhase")).isEqualTo(previous);
+    } finally {
+      if (context == null) org.slf4j.MDC.clear();
+      else org.slf4j.MDC.setContextMap(context);
+    }
   }
 
   @Test
@@ -1738,7 +1778,7 @@ class OpenAiPortfolioAnalysisClientTest {
             .setBody(
                 "{\"id\":\"resp_test123\",\"output\":[],\"private\":\"secret-portfolio-content\"}"));
     assertAnalysisFailed(() -> client.analyze(targets()));
-    var event = appender.list.getLast();
+    var event = lastLog("portfolio.analysis.failed");
     assertThat(keyValues(event)).containsEntry("validationReason", "SEARCH_NOT_COMPLETED");
     assertThat(appender.list)
         .anySatisfy(
@@ -1946,12 +1986,15 @@ class OpenAiPortfolioAnalysisClientTest {
     assertThat(riskSearch.nonRiskRequestCount(server)).isEqualTo(2);
   }
 
-  @Test
-  void failedCorrectionPreservesAlreadyValidOtherAsset() throws Exception {
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(ints = {503, 200})
+  void failedCorrectionPreservesAlreadyValidOtherAsset(int status) throws Exception {
     enqueueOutput(
         withEvidence(validOutput()).replaceFirst("추가 흐름을 확인해야 해요.", "English original.. 해요."));
-    enqueueResponse(new MockResponse().setResponseCode(503));
+    enqueueResponse(
+        new MockResponse().setResponseCode(status).setBody("sensitive-invalid-response"));
     var result = client.analyze(targets());
+    assertAssetOutcomes(Map.of("삼성전자", "SUPPORTED", "SK하이닉스", "SUPPORTED"));
     assertThat(result.impacts())
         .filteredOn(impact -> impact.assetName().equals("SK하이닉스"))
         .singleElement()
@@ -1961,6 +2004,132 @@ class OpenAiPortfolioAnalysisClientTest {
         .singleElement()
         .satisfies(impact -> assertThat(impact.direction()).isEqualTo(ImpactDirection.NEUTRAL));
     assertThat(riskSearch.nonRiskRequestCount(server)).isEqualTo(3);
+    assertThat(appender.list)
+        .anySatisfy(
+            event -> {
+              var fields = keyValues(event);
+              assertThat(fields)
+                  .containsEntry("event", "portfolio.analysis.fallback.failed")
+                  .containsEntry("phase", "correction")
+                  .containsEntry("assets", List.of("삼성전자"))
+                  .containsEntry("outcome", "CONTINUE_WITH_EXISTING_RESULT")
+                  .containsEntry("restoredCount", 1L)
+                  .containsEntry("supportedCount", 2L)
+                  .containsEntry("withheldCount", 0L);
+              assertThat(event.getMDCPropertyMap()).containsEntry("batchNumber", "1");
+              if (status == 503) assertThat(fields).containsEntry("httpStatus", 503);
+              else assertThat(fields).containsKey("validationReason");
+              assertThat(fields.toString())
+                  .doesNotContain("sensitive-invalid-response", "test-api-key");
+              assertThat(event.getThrowableProxy()).isNull();
+            });
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.CsvSource(
+      value = {
+        "search,NONE",
+        "search,parent",
+        "analysis,NONE",
+        "analysis,parent",
+        "correction,NONE",
+        "correction,parent"
+      },
+      nullValues = "NONE")
+  void failedSourceRecoveryLogsDecisionAndPreservesValidAsset(
+      String failureStage, String previousStage) throws Exception {
+    String replacementUrl = "https://example.com/replacement";
+    enqueueOutput(validOutput());
+    enqueueOutput(onlyAsset(validOutput(), "삼성전자"));
+    if (failureStage.equals("search")) {
+      enqueueResponse(new MockResponse().setResponseCode(503));
+      enqueueResponse(new MockResponse().setResponseCode(503));
+    } else {
+      withEvidence(
+          onlyAsset(
+              validOutput().replace("https://example.com/semiconductor", replacementUrl), "삼성전자"));
+      riskSearch.enqueueResponse(sourceResponseFor(List.of("삼성전자"), replacementUrl));
+      if (failureStage.equals("correction"))
+        enqueueOutput(
+            onlyAsset(
+                validOutput().replace("https://example.com/semiconductor", replacementUrl), "삼성전자"),
+            replacementUrl);
+      enqueueResponse(new MockResponse().setResponseCode(503));
+    }
+    org.mockito.Mockito.when(
+            evidenceVerifier.verifyPrepared(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+        .thenAnswer(
+            invocation -> {
+              PortfolioAnalysisResult candidate = invocation.getArgument(0);
+              return new PortfolioAnalysisResult(
+                  "",
+                  candidate.impacts().stream()
+                      .map(
+                          impact ->
+                              impact.assetName().equals("삼성전자")
+                                  ? new PortfolioAnalysisResult.AssetImpactResult(
+                                      impact.assetName(),
+                                      null,
+                                      null,
+                                      "근거를 확인하지 못했어요.",
+                                      "",
+                                      "",
+                                      "",
+                                      "",
+                                      List.of(),
+                                      impact.sortOrder())
+                                  : impact)
+                      .toList(),
+                  candidate.sources());
+            });
+    var result = analyzeWithStage(previousStage);
+    assertAssetOutcomes(Map.of("삼성전자", "WITHHELD", "SK하이닉스", "SUPPORTED"));
+    assertThat(result.impacts())
+        .filteredOn(impact -> impact.assetName().equals("삼성전자"))
+        .singleElement()
+        .satisfies(
+            impact -> {
+              assertThat(impact.direction()).isNull();
+              assertThat(impact.sources()).isEmpty();
+            });
+    assertThat(result.impacts())
+        .filteredOn(impact -> impact.assetName().equals("SK하이닉스"))
+        .singleElement()
+        .satisfies(impact -> assertThat(impact.direction()).isEqualTo(ImpactDirection.NEUTRAL));
+    assertThat(riskSearch.nonRiskRequestCount(server))
+        .isEqualTo(failureStage.equals("correction") ? 6 : 5);
+    assertThat(appender.list)
+        .anySatisfy(
+            event -> {
+              assertThat(keyValues(event))
+                  .containsEntry("event", "portfolio.analysis.fallback.failed")
+                  .containsEntry(
+                      "phase",
+                      failureStage.equals("search")
+                          ? "source_recovery_search"
+                          : "source_recovery_analysis")
+                  .containsEntry("assets", List.of("삼성전자"))
+                  .containsEntry("outcome", "KEEP_EXISTING_RESULT")
+                  .containsEntry("supportedCount", 1L)
+                  .containsEntry("withheldCount", 1L);
+              assertThat(event.getMDCPropertyMap()).containsEntry("batchNumber", "1");
+              assertThat(event.getMDCPropertyMap().get("analysisStage")).isEqualTo(previousStage);
+            });
+    if (failureStage.equals("correction"))
+      assertThat(appender.list)
+          .anySatisfy(
+              event -> {
+                assertThat(event.getMDCPropertyMap())
+                    .containsEntry("analysisStage", "source_recovery");
+                assertThat(keyValues(event))
+                    .containsEntry("event", "portfolio.analysis.fallback.failed")
+                    .containsEntry("phase", "correction")
+                    .containsEntry("outcome", "PROPAGATE_FAILURE")
+                    .containsEntry("httpStatus", 503)
+                    .containsEntry("restoredCount", 0L)
+                    .containsEntry("supportedCount", 0L);
+              });
   }
 
   @Test
@@ -1984,9 +2153,11 @@ class OpenAiPortfolioAnalysisClientTest {
   }
 
   @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
-  void serverRejectedAssetUsesAnotherSourceAndMustPassTheSameVerifier(boolean replacementAccepted)
-      throws Exception {
+  @org.junit.jupiter.params.provider.CsvSource(
+      value = {"true,NONE", "true,parent", "false,NONE", "false,parent"},
+      nullValues = "NONE")
+  void serverRejectedAssetUsesAnotherSourceAndMustPassTheSameVerifier(
+      boolean replacementAccepted, String previousStage) throws Exception {
     String originalUrl = "https://example.com/semiconductor";
     String replacementUrl = "https://example.com/another-announcement";
     enqueueOutput(validOutput());
@@ -2000,6 +2171,14 @@ class OpenAiPortfolioAnalysisClientTest {
         .thenAnswer(
             invocation -> {
               PortfolioAnalysisResult candidate = invocation.getArgument(0);
+              boolean recovery =
+                  candidate.impacts().stream()
+                      .flatMap(impact -> impact.sources().stream())
+                      .anyMatch(source -> source.url().equals(replacementUrl));
+              assertThat(org.slf4j.MDC.get("analysisStage"))
+                  .isEqualTo(recovery ? "source_recovery" : previousStage);
+              assertThat(org.slf4j.MDC.get("validationPhase"))
+                  .isIn("initial", "correction", "post_correction");
               return new PortfolioAnalysisResult(
                   "",
                   candidate.impacts().stream()
@@ -2025,7 +2204,7 @@ class OpenAiPortfolioAnalysisClientTest {
                       .toList(),
                   candidate.sources());
             });
-    var result = client.analyze(targets());
+    var result = analyzeWithStage(previousStage);
     assertThat(result.impacts())
         .filteredOn(impact -> impact.assetName().equals("삼성전자"))
         .singleElement()
@@ -2050,6 +2229,59 @@ class OpenAiPortfolioAnalysisClientTest {
             PortfolioRiskSearchStub.takeNonRiskRequest(server).getBody().readUtf8());
     assertThat(recovery.path("input").toString()).contains("삼성전자").doesNotContain("SK하이닉스");
     assertThat(recovery.path("tools").toString()).doesNotContain("blocked_domains");
+  }
+
+  private PortfolioAnalysisResult analyzeWithStage(String previousStage) {
+    var context = org.slf4j.MDC.getCopyOfContextMap();
+    try {
+      if (previousStage == null) org.slf4j.MDC.remove("analysisStage");
+      else org.slf4j.MDC.put("analysisStage", previousStage);
+      var result = client.analyze(targets());
+      assertThat(org.slf4j.MDC.get("analysisStage")).isEqualTo(previousStage);
+      assertThat(appender.list)
+          .filteredOn(
+              event -> "portfolio.analysis.asset.completed".equals(keyValues(event).get("event")))
+          .isNotEmpty()
+          .allSatisfy(
+              event ->
+                  assertThat(event.getMDCPropertyMap().get("analysisStage"))
+                      .isEqualTo(previousStage));
+      return result;
+    } finally {
+      if (context == null) org.slf4j.MDC.clear();
+      else org.slf4j.MDC.setContextMap(context);
+    }
+  }
+
+  private ILoggingEvent lastLog(String name) {
+    return appender.list.stream()
+        .filter(event -> name.equals(keyValues(event).get("event")))
+        .toList()
+        .getLast();
+  }
+
+  private void assertAssetOutcomes(Map<String, String> expected) {
+    var completed =
+        appender.list.stream()
+            .filter(
+                event -> "portfolio.analysis.asset.completed".equals(keyValues(event).get("event")))
+            .toList();
+    assertThat(completed)
+        .hasSize(expected.size())
+        .allSatisfy(
+            event -> {
+              assertThat(keyValues(event)).containsEntry("scope", "batch");
+              assertThat(event.getMDCPropertyMap()).containsEntry("batchNumber", "1");
+              assertThat(keyValues(event).toString())
+                  .doesNotContain("test-api-key", "sensitive-response");
+            });
+    assertThat(
+            completed.stream()
+                .collect(
+                    Collectors.toMap(
+                        event -> keyValues(event).get("assetName").toString(),
+                        event -> keyValues(event).get("outcome").toString())))
+        .isEqualTo(expected);
   }
 
   private PortfolioAnalysisEvidenceVerifier acceptingVerifier() {
