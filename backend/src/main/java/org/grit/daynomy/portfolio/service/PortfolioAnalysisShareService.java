@@ -62,6 +62,7 @@ public class PortfolioAnalysisShareService {
 
   public PortfolioAnalysisShareDto.CreatedResponse create(
       Long memberId, PortfolioAnalysisShareDto.CreateRequest request) {
+    rateLimiter.acquireWrite(memberId);
     var portfolio = prepareShareablePortfolio(memberId, request.analysisId() == null);
     var transaction = new TransactionTemplate(transactionManager);
     return transaction.execute(status -> create(memberId, request, portfolio));
