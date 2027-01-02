@@ -139,25 +139,26 @@ public class AdminNewsService {
         .orElseThrow(() -> new BusinessException(NewsErrorCode.NEWS_NOT_FOUND));
   }
 
-  @Transactional
+  @Transactional(propagation = Propagation.NOT_SUPPORTED)
   public News generateImage(Long id) {
     News news = findImageTarget(id);
     byte[] image =
         openAiImageGenerator.generateEconomicNewsImage(
             news.getTitle(), news.getContent(), news.getCategory());
-    return replaceWithGeneratedImage(news, image);
+    return replaceWithGeneratedImage(id, image);
   }
 
+  @Transactional(propagation = Propagation.NOT_SUPPORTED)
   public byte[] generateImageCandidate(Long id) {
     News news = findImageTarget(id);
     return openAiImageGenerator.generateEconomicNewsImage(
         news.getTitle(), news.getContent(), news.getCategory());
   }
 
-  @Transactional
+  @Transactional(propagation = Propagation.NOT_SUPPORTED)
   public News selectImage(Long id, MultipartFile image) {
-    News news = findImageTarget(id);
-    return replaceWithGeneratedImage(news, readWebpImage(image));
+    findImageTarget(id);
+    return replaceWithGeneratedImage(id, readWebpImage(image));
   }
 
   private News findImageTarget(Long id) {
@@ -171,20 +172,31 @@ public class AdminNewsService {
     return news;
   }
 
-  private News replaceWithGeneratedImage(News news, byte[] image) {
-    String previousImageUrl = news.getImageUrl();
+  private News replaceWithGeneratedImage(Long id, byte[] image) {
     S3ImageStorage.StoredImage uploadedImage = s3ImageStorage.upload(image, "webp", "image/webp");
     try {
-      news.updateImage(uploadedImage.publicUrl(), ImageSourceInfo.aiGenerated());
-      newsRepository.flush();
-      registerImageCleanup(previousImageUrl, uploadedImage);
-      registerAfterCommit(
-          () ->
-              log.atInfo()
-                  .addKeyValue("event", LogEvent.NEWS_IMAGE_GENERATED.code())
-                  .addKeyValue("newsId", news.getId())
-                  .log(LogEvent.NEWS_IMAGE_GENERATED.message()));
-      return news;
+      return new TransactionTemplate(transactionManager)
+          .execute(
+              status -> {
+                News news =
+                    newsRepository
+                        .findByIdForUpdate(id)
+                        .orElseThrow(() -> new BusinessException(NewsErrorCode.NEWS_NOT_FOUND));
+                if (!news.isDraft() && !news.isPublished()) {
+                  throw new BusinessException(NewsErrorCode.NEWS_IMAGE_GENERATION_NOT_ALLOWED);
+                }
+                String previousImageUrl = news.getImageUrl();
+                news.updateImage(uploadedImage.publicUrl(), ImageSourceInfo.aiGenerated());
+                newsRepository.flush();
+                registerAfterCommit(() -> deletePreviousImage(previousImageUrl));
+                registerAfterCommit(
+                    () ->
+                        log.atInfo()
+                            .addKeyValue("event", LogEvent.NEWS_IMAGE_GENERATED.code())
+                            .addKeyValue("newsId", news.getId())
+                            .log(LogEvent.NEWS_IMAGE_GENERATED.message()));
+                return news;
+              });
     } catch (RuntimeException exception) {
       deleteUploadedImage(uploadedImage);
       throw exception;
@@ -278,7 +290,7 @@ public class AdminNewsService {
   public News reject(Long id) {
     News news =
         newsRepository
-            .findById(id)
+            .findByIdForUpdate(id)
             .orElseThrow(() -> new BusinessException(NewsErrorCode.NEWS_NOT_FOUND));
 
     news.reject();
@@ -341,10 +353,11 @@ public class AdminNewsService {
   public void delete(Long id) {
     News news =
         newsRepository
-            .findById(id)
+            .findByIdForUpdate(id)
             .orElseThrow(() -> new BusinessException(NewsErrorCode.NEWS_NOT_FOUND));
     news.delete();
-    s3ImageStorage.deleteIfManaged(news.getImageUrl());
+    String imageUrl = news.getImageUrl();
+    registerAfterCommit(() -> deletePreviousImage(imageUrl));
     registerAfterCommit(
         () ->
             log.atInfo()
@@ -461,7 +474,7 @@ public class AdminNewsService {
 
     try {
       s3ImageStorage.delete(uploadedImage);
-    } catch (BusinessException exception) {
+    } catch (RuntimeException exception) {
       log.atWarn()
           .addKeyValue("event", LogEvent.EXTERNAL_DELETE_FAILED.code())
           .addKeyValue("provider", "s3")
@@ -501,7 +514,7 @@ public class AdminNewsService {
   private void deletePreviousImage(String previousImageUrl) {
     try {
       s3ImageStorage.deleteIfManaged(previousImageUrl);
-    } catch (BusinessException exception) {
+    } catch (RuntimeException exception) {
       log.atWarn()
           .addKeyValue("event", LogEvent.EXTERNAL_DELETE_FAILED.code())
           .addKeyValue("provider", "s3")

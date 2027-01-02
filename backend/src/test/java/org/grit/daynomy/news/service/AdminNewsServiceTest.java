@@ -278,6 +278,7 @@ class AdminNewsServiceTest {
     S3ImageStorage.StoredImage uploadedImage =
         new S3ImageStorage.StoredImage("generated.webp", "https://example.com/generated.webp");
     given(newsRepository.findById(1L)).willReturn(Optional.of(news));
+    given(newsRepository.findByIdForUpdate(1L)).willReturn(Optional.of(news));
     given(openAiImageGenerator.generateEconomicNewsImage("뉴스 제목", "뉴스 본문", Category.STOCK))
         .willReturn(image);
     given(s3ImageStorage.upload(image, "webp", "image/webp")).willReturn(uploadedImage);
@@ -288,14 +289,14 @@ class AdminNewsServiceTest {
 
       assertThat(updatedNews.getImageUrl()).isEqualTo(uploadedImage.publicUrl());
       verify(newsRepository).flush();
-      TransactionSynchronizationManager.getSynchronizations()
-          .forEach(
-              synchronization ->
-                  synchronization.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK));
-      verify(s3ImageStorage).delete(uploadedImage);
+      verify(s3ImageStorage, never()).delete(uploadedImage);
       assertThat(appender.list).isEmpty();
+      commitTransaction();
+      assertCompletionLog(LogEvent.NEWS_IMAGE_GENERATED);
     } finally {
-      TransactionSynchronizationManager.clearSynchronization();
+      if (TransactionSynchronizationManager.isSynchronizationActive()) {
+        TransactionSynchronizationManager.clearSynchronization();
+      }
     }
   }
 
@@ -308,6 +309,7 @@ class AdminNewsServiceTest {
         new S3ImageStorage.StoredImage("generated.webp", "https://example.com/generated.webp");
     RuntimeException failure = new RuntimeException("database update failed");
     given(newsRepository.findById(1L)).willReturn(Optional.of(news));
+    given(newsRepository.findByIdForUpdate(1L)).willReturn(Optional.of(news));
     given(openAiImageGenerator.generateEconomicNewsImage("뉴스 제목", "뉴스 본문", Category.STOCK))
         .willReturn(image);
     given(s3ImageStorage.upload(image, "webp", "image/webp")).willReturn(uploadedImage);
@@ -335,6 +337,7 @@ class AdminNewsServiceTest {
     S3ImageStorage.StoredImage uploadedImage =
         new S3ImageStorage.StoredImage("generated.webp", "https://example.com/generated.webp");
     given(newsRepository.findById(1L)).willReturn(Optional.of(news));
+    given(newsRepository.findByIdForUpdate(1L)).willReturn(Optional.of(news));
     given(openAiImageGenerator.generateEconomicNewsImage("뉴스 제목", "뉴스 본문", Category.STOCK))
         .willReturn(image);
     given(s3ImageStorage.upload(image, "webp", "image/webp")).willReturn(uploadedImage);
@@ -427,6 +430,7 @@ class AdminNewsServiceTest {
     S3ImageStorage.StoredImage uploadedImage =
         new S3ImageStorage.StoredImage("selected.webp", "https://example.com/selected.webp");
     given(newsRepository.findById(1L)).willReturn(Optional.of(news));
+    given(newsRepository.findByIdForUpdate(1L)).willReturn(Optional.of(news));
     given(s3ImageStorage.upload(content, "webp", "image/webp")).willReturn(uploadedImage);
 
     TransactionSynchronizationManager.initSynchronization();
@@ -501,6 +505,7 @@ class AdminNewsServiceTest {
         new S3ImageStorage.StoredImage("selected.webp", "https://example.com/selected.webp");
     RuntimeException failure = new RuntimeException("database update failed");
     given(newsRepository.findById(1L)).willReturn(Optional.of(news));
+    given(newsRepository.findByIdForUpdate(1L)).willReturn(Optional.of(news));
     given(s3ImageStorage.upload(content, "webp", "image/webp")).willReturn(uploadedImage);
     willThrow(failure).given(newsRepository).flush();
 
@@ -903,7 +908,7 @@ class AdminNewsServiceTest {
             null,
             List.of(new NewsSourceInfo("직접 입력", "https://example.com/news/1")),
             Category.STOCK);
-    given(newsRepository.findById(1L)).willReturn(Optional.of(news));
+    given(newsRepository.findByIdForUpdate(1L)).willReturn(Optional.of(news));
 
     TransactionSynchronizationManager.initSynchronization();
     News rejectedNews = adminNewsService.reject(1L);
@@ -931,7 +936,7 @@ class AdminNewsServiceTest {
             List.of(new NewsSourceInfo("직접 입력", "https://example.com/news/1")),
             Category.STOCK,
             java.time.Instant.now());
-    given(newsRepository.findById(1L)).willReturn(Optional.of(news));
+    given(newsRepository.findByIdForUpdate(1L)).willReturn(Optional.of(news));
 
     assertThatThrownBy(() -> adminNewsService.reject(1L))
         .isInstanceOf(BusinessException.class)
@@ -1259,19 +1264,42 @@ class AdminNewsServiceTest {
             "https://test-bucket.s3.ap-northeast-2.amazonaws.com/daynomy/news.png",
             List.of(new NewsSourceInfo("직접 입력", "https://example.com/news/1")),
             Category.STOCK);
-    given(newsRepository.findById(1L)).willReturn(Optional.of(news));
+    given(newsRepository.findByIdForUpdate(1L)).willReturn(Optional.of(news));
 
     TransactionSynchronizationManager.initSynchronization();
     adminNewsService.delete(1L);
 
     assertThat(news.getStatus()).isEqualTo(NewsStatus.DELETED);
     assertThat(news.getPublishedAt()).isNull();
-    verify(s3ImageStorage).deleteIfManaged(news.getImageUrl());
+    verify(s3ImageStorage, never()).deleteIfManaged(news.getImageUrl());
     assertThat(appender.list).isEmpty();
 
     commitTransaction();
+    verify(s3ImageStorage).deleteIfManaged(news.getImageUrl());
     ILoggingEvent log = assertCompletionLog(LogEvent.NEWS_DELETE_COMPLETED);
     assertThat(keyValues(log)).containsKey("newsId");
+  }
+
+  @Test
+  @DisplayName("이미지 변경의 커밋이 실패하면 신규 이미지만 정리하고 기존 이미지는 보존한다")
+  void imageCommitFailureCleansUploadedImage() {
+    News news =
+        News.createDraft(
+            "뉴스 제목", "뉴스 본문", "https://example.test/old.webp", List.of(), Category.STOCK);
+    var uploaded = new S3ImageStorage.StoredImage("new.webp", "https://example.test/new.webp");
+    var failure = new IllegalStateException("commit failed");
+    given(newsRepository.findById(1L)).willReturn(Optional.of(news));
+    given(newsRepository.findByIdForUpdate(1L)).willReturn(Optional.of(news));
+    given(s3ImageStorage.upload(any(), eq("webp"), eq("image/webp"))).willReturn(uploaded);
+    willThrow(failure).given(transactionManager).commit(any());
+    TransactionSynchronizationManager.initSynchronization();
+    assertThatThrownBy(
+            () ->
+                adminNewsService.selectImage(
+                    1L, new MockMultipartFile("image", "image.webp", "image/webp", webpImage())))
+        .isSameAs(failure);
+    verify(s3ImageStorage).delete(uploaded);
+    verify(s3ImageStorage, never()).deleteIfManaged(any());
   }
 
   private void commitTransaction() {
