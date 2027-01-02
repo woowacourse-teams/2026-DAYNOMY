@@ -168,8 +168,13 @@ function ShareDialog({
         setShareUrl(existing?.token ? publicShareUrl(existing.token) : '');
         setShareUrlShareId(existing?.token ? existing.id : null);
         setSelectedAssetNames(
-          existing?.sharedAssets.map((asset) => asset.assetName) ??
-            assets.map((asset) => asset.assetName),
+          assets
+            .filter((asset) =>
+              existing
+                ? existing.sharedAssets.some((shared) => shared.assetName === asset.assetName)
+                : true,
+            )
+            .map((asset) => asset.assetName),
         );
       })
       .catch((caught: unknown) => {
@@ -195,7 +200,7 @@ function ShareDialog({
     /[<>]/.test(normalizedQuestion);
 
   async function issueLink() {
-    if (questionInvalid || selectedAssetNames.length === 0 || saving) return;
+    if (questionInvalid || selectedAssets.length === 0 || saving) return;
     setSaving(true);
     setError('');
     setNotice('');
@@ -203,7 +208,7 @@ function ShareDialog({
       const created = await createPortfolioAnalysisShare(
         analysisId,
         normalizedQuestion,
-        selectedAssetNames,
+        selectedAssets.map((asset) => asset.assetName),
       );
       const url = publicShareUrl(created.token);
       setShares((values) => replaceShare(values, created.share));
@@ -422,19 +427,19 @@ function ShareDialog({
                 <legend>공개할 종목</legend>
                 <div className="portfolio-share-assets-heading">
                   <span>
-                    {selectedAssetNames.length}/{assets.length}개 선택
+                    {selectedAssets.length}/{assets.length}개 선택
                   </span>
                   <button
                     type="button"
                     onClick={() =>
                       setSelectedAssetNames(
-                        selectedAssetNames.length === assets.length
+                        selectedAssets.length === assets.length
                           ? []
                           : assets.map((asset) => asset.assetName),
                       )
                     }
                   >
-                    {selectedAssetNames.length === assets.length ? '전체 해제' : '전체 선택'}
+                    {selectedAssets.length === assets.length ? '전체 해제' : '전체 선택'}
                   </button>
                 </div>
                 <div className="portfolio-share-asset-options">
@@ -456,9 +461,9 @@ function ShareDialog({
                     </label>
                   ))}
                 </div>
-                {selectedAssetNames.length === 0 ? (
+                {selectedAssets.length === 0 ? (
                   <p className="portfolio-share-error">공개할 종목을 한 개 이상 선택해 주세요.</p>
-                ) : analysisId !== null && selectedAssetNames.length < assets.length ? (
+                ) : analysisId !== null && selectedAssets.length < assets.length ? (
                   <p className="portfolio-share-hint">
                     일부 종목만 공개하면 전체 포트폴리오 점수와 종합 요약은 숨겨져요.
                   </p>
@@ -469,7 +474,7 @@ function ShareDialog({
                 <button
                   type="button"
                   onClick={() => void issueLink()}
-                  disabled={questionInvalid || selectedAssetNames.length === 0 || saving}
+                  disabled={questionInvalid || selectedAssets.length === 0 || saving}
                 >
                   <LinkSimpleIcon size={18} weight="bold" aria-hidden="true" />
                   {saving
