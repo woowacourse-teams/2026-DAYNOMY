@@ -185,6 +185,7 @@ export default function PortfolioAnalysisSharePage() {
   const [deletingProposal, setDeletingProposal] = useState(false);
   const [analyzingProposal, setAnalyzingProposal] = useState(false);
   const proposalResultRef = useRef<HTMLDivElement>(null);
+  const reviewRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     const previousTitle = document.title;
@@ -647,11 +648,18 @@ export default function PortfolioAnalysisSharePage() {
             ) : null}
           </section>
 
-          <a className="portfolio-public-mobile-review-link" href="#portfolio-public-review">
+          <button
+            type="button"
+            className="portfolio-public-mobile-review-link"
+            onClick={() => {
+              reviewRef.current?.scrollIntoView({ block: 'start' });
+              reviewRef.current?.focus({ preventScroll: true });
+            }}
+          >
             {share.ownerShare
               ? `받은 의견 ${share.ownerShare.comments.length}개 보기`
               : '의견 남기기'}
-          </a>
+          </button>
 
           {share.analysis.hasAnalysis ? (
             <PortfolioReviewAnalysisResult
@@ -717,6 +725,8 @@ export default function PortfolioAnalysisSharePage() {
         </div>
 
         <section
+          ref={reviewRef}
+          tabIndex={-1}
           id="portfolio-public-review"
           className={`portfolio-public-review${share.ownerShare ? ' is-owner' : ''}`}
           aria-labelledby="portfolio-public-review-title"

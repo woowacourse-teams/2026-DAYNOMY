@@ -1,8 +1,8 @@
 /** @vitest-environment jsdom */
 
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthContext } from '../../src/auth/AuthContext';
 import { PortfolioAnalysisSharePanel } from '../../src/features/portfolio-review/PortfolioAnalysisSharePanel';
 import PortfolioAnalysisSharePage from '../../src/features/portfolio-review/PortfolioAnalysisSharePage';
@@ -241,9 +241,11 @@ describe('포트폴리오 분석 의견 요청', () => {
       </MemoryRouter>,
     );
     expect(await view.findByRole('heading', { name: '받은 의견 1개' })).toBeTruthy();
-    expect(view.getByRole('link', { name: '받은 의견 1개 보기' }).getAttribute('href')).toBe(
-      '#portfolio-public-review',
-    );
+    const reviewRegion = view.getByRole('region', { name: '받은 의견 1개' });
+    reviewRegion.scrollIntoView = vi.fn();
+    fireEvent.click(view.getByRole('button', { name: '받은 의견 1개 보기' }));
+    expect(reviewRegion.scrollIntoView).toHaveBeenCalled();
+    expect(document.activeElement).toBe(reviewRegion);
     expect(
       view.container.querySelector('.portfolio-public-share-page.is-owner-view'),
     ).not.toBeNull();
@@ -897,9 +899,7 @@ describe('포트폴리오 분석 의견 요청', () => {
     );
 
     const textarea = await view.findByRole('textbox', { name: '새 댓글' });
-    expect(view.getByRole('link', { name: '의견 남기기' }).getAttribute('href')).toBe(
-      '#portfolio-public-review',
-    );
+    expect(view.getByRole('button', { name: '의견 남기기' })).toBeTruthy();
     fireEvent.change(textarea, { target: { value: '한' } });
     expect(view.getByText('의견은 2자 이상 입력해 주세요.')).toBeTruthy();
     expect(view.getByRole('button', { name: '의견 보내기' }).hasAttribute('disabled')).toBe(true);
@@ -946,4 +946,94 @@ describe('포트폴리오 분석 의견 요청', () => {
     expect(await view.findByText(/이 링크에서는 의견을 남길 수 없어요/)).toBeTruthy();
     expect(view.queryByRole('textbox', { name: '새 댓글' })).toBeNull();
   });
+});
+
+describe('공유 화면 이동과 변경된 보유 종목', () => {
+  it.each([false, true])(
+    '의견 영역 이동은 공유 토큰을 유지하고 포커스를 옮긴다 (로그인: %s)',
+    async (isLoggedIn) => {
+      const previousUrl = window.location.href;
+      window.history.replaceState({}, '', '/portfolio/analysis/share#raw-share-token');
+      const scrollIntoView = vi.fn();
+      const fetchMock = vi.fn(() =>
+        Promise.resolve(response({ ...publicShare, canComment: isLoggedIn })),
+      );
+      vi.stubGlobal('fetch', fetchMock);
+      try {
+        const view = render(
+          <BrowserRouter>
+            <AuthContext.Provider
+              value={{ isLoggedIn, loading: false, role: isLoggedIn ? 'USER' : null }}
+            >
+              <PortfolioAnalysisSharePage />
+            </AuthContext.Provider>
+          </BrowserRouter>,
+        );
+        await view.findByRole('heading', { name: ownerShare.question });
+        const region = view.getByRole('region', { name: '의견 남기기' });
+        region.scrollIntoView = scrollIntoView;
+        await act(async () => {
+          fireEvent.click(
+            view.getByText('의견 남기기', { selector: '.portfolio-public-mobile-review-link' }),
+          );
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+        expect(window.location.hash).toBe('#raw-share-token');
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(scrollIntoView).toHaveBeenCalled();
+        expect(document.activeElement).toBe(region);
+      } finally {
+        cleanup();
+        window.history.replaceState({}, '', previousUrl);
+      }
+    },
+  );
+
+  it.each([
+    { retained: false, sharedAssets: [{ assetName: '삼성전자', weight: 100 }] },
+    { retained: true, sharedAssets: analysisAssets },
+  ])(
+    '재공유는 현재 보유한 선택 종목만 복원하고 전송한다 (남은 종목: $retained)',
+    async ({ retained, sharedAssets }) => {
+      const previous = { ...ownerShare, analysisId: null, sharedAssets };
+      const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/api/auth/csrf'))
+          return Promise.resolve(response({ headerName: 'X-XSRF-TOKEN', token: 'csrf' }));
+        if (init?.method === 'POST')
+          return Promise.resolve(response({ share: previous, token: 'new-token' }));
+        return Promise.resolve(response([previous]));
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      const view = render(
+        <PortfolioAnalysisSharePanel
+          analysisId={null}
+          assets={[{ assetName: 'SK하이닉스', weight: 100 }]}
+        />,
+      );
+      fireEvent.click(view.getByRole('button', { name: '의견 받기' }));
+      await view.findByRole('textbox', { name: '어떤 점이 궁금한가요?' });
+      expect(view.getByText(`${retained ? 1 : 0}/1개 선택`)).toBeTruthy();
+      const stock = view.getByRole('checkbox', { name: /SK하이닉스/ });
+      expect(stock).toHaveProperty('checked', retained);
+      expect(view.getByRole('button', { name: '새 링크 만들기' }).hasAttribute('disabled')).toBe(
+        !retained,
+      );
+      if (!retained) fireEvent.click(stock);
+      fireEvent.click(view.getByRole('button', { name: '새 링크 만들기' }));
+      await waitFor(() =>
+        expect(fetchMock).toHaveBeenCalledWith(
+          '/api/users/me/portfolio/analysis/shares',
+          expect.objectContaining({
+            method: 'POST',
+            body: JSON.stringify({
+              analysisId: null,
+              question: ownerShare.question,
+              assetNames: ['SK하이닉스'],
+            }),
+          }),
+        ),
+      );
+    },
+  );
 });

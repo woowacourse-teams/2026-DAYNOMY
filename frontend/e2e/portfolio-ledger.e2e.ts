@@ -3,7 +3,11 @@ import { installAccessibilityFixtures } from './fixtures/accessibility';
 
 test.describe.configure({ mode: 'parallel' });
 
+// 올해(YTD)에도 60일치 손익 구간이 모두 포함되도록 데이터와 브라우저 날짜를 맞춘다.
+const today = '2026-11-16';
+
 test.beforeEach(async ({ page }) => {
+  await page.clock.setFixedTime(new Date(`${today}T12:00:00Z`));
   await page.addInitScript(() => {
     localStorage.setItem('daynomy:service-started:v1', '1');
     localStorage.setItem('daynomy:portfolio-tour:v1', 'done');
@@ -54,12 +58,6 @@ const stocks = [
 ];
 const sum = (key: 'averagePurchasePrice' | 'closePrice') =>
   stocks.reduce((total, stock) => total + stock.quantity * stock[key], 0);
-const today = new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'Asia/Seoul',
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-}).format(new Date());
 const start = new Date(`${today}T12:00:00Z`);
 start.setUTCDate(start.getUTCDate() - 60);
 const points = Array.from({ length: 45 }, (_, index) => {
