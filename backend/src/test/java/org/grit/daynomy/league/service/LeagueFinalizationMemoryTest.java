@@ -7,6 +7,7 @@ import jakarta.persistence.EntityManager;
 import java.sql.Date;
 import java.sql.Timestamp;
 import java.time.DayOfWeek;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Collections;
@@ -21,6 +22,11 @@ import org.hibernate.engine.spi.EntityKey;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Answers;
+import org.mockito.Mock;
+import org.mockito.MockedStatic;
+import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.aop.framework.Advised;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -31,7 +37,18 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @ActiveProfiles("test")
 @SpringBootTest
+@ExtendWith(MockitoExtension.class)
 class LeagueFinalizationMemoryTest extends SharedDatabaseTest {
+  private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+  private static final LocalDate TODAY = LocalDate.of(2026, 11, 16);
+  private static final Instant NOW = TODAY.atTime(12, 0).atZone(SEOUL).toInstant();
+
+  @Mock(answer = Answers.CALLS_REAL_METHODS)
+  private MockedStatic<LocalDate> dates;
+
+  @Mock(answer = Answers.CALLS_REAL_METHODS)
+  private MockedStatic<Instant> instants;
+
   @Autowired private JdbcTemplate jdbc;
   @Autowired private LeagueService service;
   @Autowired private EntityManager entityManager;
@@ -44,7 +61,10 @@ class LeagueFinalizationMemoryTest extends SharedDatabaseTest {
 
   @BeforeEach
   void seedLargeHistoricalSnapshots() {
-    LocalDate current = LocalDate.now(ZoneId.of("Asia/Seoul")).with(DayOfWeek.MONDAY);
+    // Keep the current week open so only the three historical weeks are finalized.
+    dates.when(() -> LocalDate.now(SEOUL)).thenReturn(TODAY);
+    instants.when(Instant::now).thenReturn(NOW);
+    LocalDate current = TODAY.with(DayOfWeek.MONDAY);
     firstWeek = current.minusWeeks(3);
     jdbc.update(
         """
