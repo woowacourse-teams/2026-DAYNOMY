@@ -619,22 +619,40 @@ class ProductionMemoryAllowlistTest(unittest.TestCase):
                 'actions.runner.woowacourse-teams-2026-DAYNOMY.frontend-prod-arm64-server.service',
                 'actions.runner.woowacourse-teams-2026-DAYNOMY.backend-prod-al2023.service',
                 'codedeploy-agent.service',
+                'actions.runner.woowacourse-teams-2026-DAYNOMY.daynomy-prod.service',
             ))
 
     def test_active_ci_worker_is_never_paged_out(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root=Path(folder)
-            proc=root/'proc'; proc.mkdir()
-            (proc/'meminfo').write_text('SwapTotal: 2097148 kB\nSwapFree: 2097148 kB\n')
-            worker=proc/'1';worker.mkdir();(worker/'comm').write_text('Runner.Worker')
-            unit='actions.runner.woowacourse-teams-2026-DAYNOMY.backend-prod-al2023.service'
-            cg='/system.slice/'+unit
-            group=root/cg.lstrip('/');group.mkdir(parents=True)
-            (group/'memory.swap.max').write_text('max')
-            (group/'memory.reclaim').touch();(group/'cgroup.procs').write_text('1')
-            with patch.object(deploy,'ENVIRONMENT','production'), patch.object(deploy,'PROC_ROOT',proc), patch.object(deploy,'CGROUP_ROOT',root), patch.object(deploy,'available',return_value=0), patch.object(deploy.os,'geteuid',return_value=0), patch.object(deploy,'require_target_instance'), patch.object(deploy,'memory_reclaim_units',return_value=(unit,)), patch.object(deploy,'command',return_value=cg), patch.object(deploy.subprocess,'run') as reclaim:
-                self.assertEqual(deploy.reclaim_management_memory(lambda:None),[])
-                reclaim.assert_not_called()
+        for runner_name in ('backend-prod-al2023', 'daynomy-prod'):
+            with self.subTest(runner_name=runner_name), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                proc = root / 'proc'
+                proc.mkdir()
+                (proc / 'meminfo').write_text('SwapTotal: 2097148 kB\nSwapFree: 2097148 kB\n')
+                worker = proc / '1'
+                worker.mkdir()
+                (worker / 'comm').write_text('Runner.Worker')
+                unit = f'actions.runner.woowacourse-teams-2026-DAYNOMY.{runner_name}.service'
+                cg = '/system.slice/' + unit
+                group = root / cg.lstrip('/')
+                group.mkdir(parents=True)
+                (group / 'memory.swap.max').write_text('max')
+                (group / 'memory.current').write_text(str(200 * 1024**2))
+                (group / 'memory.swap.current').write_text('0')
+                (group / 'memory.reclaim').touch()
+                (group / 'cgroup.procs').write_text('1')
+                with (
+                    patch.object(deploy, 'ENVIRONMENT', 'production'),
+                    patch.object(deploy, 'PROC_ROOT', proc),
+                    patch.object(deploy, 'CGROUP_ROOT', root),
+                    patch.object(deploy, 'available', return_value=0),
+                    patch.object(deploy.os, 'geteuid', return_value=0),
+                    patch.object(deploy, 'require_target_instance'),
+                    patch.object(deploy, 'command', return_value=cg),
+                    patch.object(deploy.subprocess, 'run') as reclaim,
+                ):
+                    self.assertEqual(deploy.reclaim_management_memory(lambda: None), [])
+                    reclaim.assert_not_called()
 
     def test_wrong_instance_never_receives_reclaim_request(self):
         with patch.object(deploy,'available',return_value=0), patch.object(deploy.os,'geteuid',return_value=0), patch.object(deploy,'require_target_instance',side_effect=RuntimeError('wrong instance')), patch.object(deploy.subprocess,'run') as reclaim:

@@ -28,6 +28,7 @@ import org.grit.daynomy.portfolio.domain.PortfolioAnalysisPriceContext;
 import org.grit.daynomy.portfolio.domain.PortfolioAnalysisSourcePolicy;
 import org.grit.daynomy.portfolio.exception.PortfolioErrorCode;
 import org.grit.daynomy.portfolio.service.PortfolioGroundedInputService;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
@@ -194,10 +195,13 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
     return PortfolioAnalysisBatches.analyze(
         prepared,
         batch -> {
+          PortfolioAnalysisResult result = null;
           try {
-            if (batch.stream().allMatch(t -> t.context() != null))
-              return requestStored(batch, previousEvidence);
-            return requestAnalysis(batch, previousEvidence);
+            result =
+                batch.stream().allMatch(t -> t.context() != null)
+                    ? requestStored(batch, previousEvidence)
+                    : requestAnalysis(batch, previousEvidence);
+            return result;
           } catch (BusinessException failure) {
             if (Thread.currentThread().isInterrupted()
                 || !List.of(
@@ -206,27 +210,53 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
                         PortfolioErrorCode.PORTFOLIO_ANALYSIS_RISK_SEARCH_FAILED)
                     .contains(failure.errorCode())) throw failure;
             // 확인 실패는 '새 소식 없음'이나 '반대 근거 없음'이 아니다. 다른 종목의 결과는 보존한다.
-            return verifiedSummary(
-                batch.stream()
-                    .map(
-                        target ->
-                            new PortfolioAnalysisResult.AssetImpactResult(
-                                target.assetName(),
-                                null,
-                                null,
-                                "자료를 확인하지 못해 판단을 보류했어요.",
-                                "",
-                                "",
-                                "근거 원문을 확인한 뒤 다시 분석해야 해요.",
-                                "",
-                                List.of(),
-                                0,
-                                null,
-                                false))
-                    .toList());
+            result =
+                verifiedSummary(
+                    batch.stream()
+                        .map(
+                            target ->
+                                new PortfolioAnalysisResult.AssetImpactResult(
+                                    target.assetName(),
+                                    null,
+                                    null,
+                                    "자료를 확인하지 못해 판단을 보류했어요.",
+                                    "",
+                                    "",
+                                    "근거 원문을 확인한 뒤 다시 분석해야 해요.",
+                                    "",
+                                    List.of(),
+                                    0,
+                                    null,
+                                    false))
+                        .toList());
+            return result;
+          } finally {
+            logAssetOutcomes(batch, result);
           }
         },
         batchSize);
+  }
+
+  private void logAssetOutcomes(
+      List<PortfolioAnalysisTarget> targets, PortfolioAnalysisResult result) {
+    for (var target : targets) {
+      var impact =
+          result == null
+              ? null
+              : result.impacts().stream()
+                  .filter(value -> value.assetName().equals(target.assetName()))
+                  .findFirst()
+                  .orElse(null);
+      String outcome =
+          impact == null ? "FAILED" : impact.direction() == null ? "WITHHELD" : "SUPPORTED";
+      var event = impact == null ? log.atWarn() : log.atInfo();
+      event
+          .addKeyValue("event", "portfolio.analysis.asset.completed")
+          .addKeyValue("scope", "batch")
+          .addKeyValue("assetName", target.assetName())
+          .addKeyValue("outcome", outcome)
+          .log("종목 분석 묶음 내 최종 처리 결과");
+    }
   }
 
   private PortfolioAnalysisResult requestStored(
@@ -327,7 +357,7 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
       PortfolioAnalysisResult result =
           parseAnalysis(output, targets, true, List.of(), "initial", true);
       var draftFacts = parseAnalysis(output, targets, true, List.of(), "initial", false);
-      var grounded = evidenceVerifier.verifyPrepared(draftFacts, evidence.documents());
+      var grounded = verifyEvidence(draftFacts, evidence, "initial");
       var invalidFacts =
           draftFacts.impacts().stream()
               .filter(impact -> impact.direction() != null)
@@ -435,7 +465,7 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
               parseAnalysis(correctedOutput, retryTargets, true, List.of(), "correction", false);
           corrected =
               retainVerifiedDescriptions(
-                  corrected, evidenceVerifier.verifyPrepared(correctedFacts, evidence.documents()));
+                  corrected, verifyEvidence(correctedFacts, evidence, "correction"));
           Map<String, PortfolioAnalysisResult.AssetImpactResult> replacements =
               corrected.impacts().stream()
                   .collect(
@@ -451,15 +481,25 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
                   .toList();
           result = verifiedSummary(retained);
         } catch (RestClientException | BusinessException failedCorrection) {
+          long supportedBefore =
+              result.impacts().stream().filter(impact -> impact.direction() != null).count();
           result = retainVerifiedDescriptions(result, grounded);
-          if (!recoverSources
-              && result.impacts().stream().noneMatch(impact -> impact.direction() != null))
-            throw failedCorrection;
+          long supportedAfter =
+              result.impacts().stream().filter(impact -> impact.direction() != null).count();
+          boolean propagate = !recoverSources && supportedAfter == 0;
+          logFallbackFailure(
+              "correction",
+              retryTargets,
+              failedCorrection,
+              propagate ? "PROPAGATE_FAILURE" : "CONTINUE_WITH_EXISTING_RESULT",
+              result,
+              supportedAfter - supportedBefore);
+          if (propagate) throw failedCorrection;
         }
       }
       if (!retryTargets.isEmpty()) {
         result = retainVerifiedDescriptions(result, grounded);
-        result = evidenceVerifier.verifyPrepared(result, evidence.documents());
+        result = verifyEvidence(result, evidence, "post_correction");
       }
       if (recoverSources) {
         var remaining =
@@ -469,6 +509,7 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
                 .filter(target -> !evidence.references(List.of(target)).isEmpty())
                 .toList();
         if (!remaining.isEmpty()) {
+          String recoveryPhase = "source_recovery_search";
           try {
             long recoveryStarted = System.nanoTime();
             var replacement =
@@ -479,7 +520,16 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
                     .filter(target -> !replacement.references(List.of(target)).isEmpty())
                     .toList();
             if (!readable.isEmpty()) {
-              var recovered = requestAnalysis(readable, previousEvidence, replacement, false);
+              recoveryPhase = "source_recovery_analysis";
+              String previousStage = MDC.get("analysisStage");
+              PortfolioAnalysisResult recovered;
+              try {
+                MDC.put("analysisStage", "source_recovery");
+                recovered = requestAnalysis(readable, previousEvidence, replacement, false);
+              } finally {
+                if (previousStage == null) MDC.remove("analysisStage");
+                else MDC.put("analysisStage", previousStage);
+              }
               var replacements =
                   recovered.impacts().stream()
                       .filter(impact -> impact.direction() != null)
@@ -499,6 +549,8 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
             }
           } catch (RestClientException | BusinessException unavailable) {
             // 대체 원문 복구에 실패해도 이미 검증한 종목은 보존한다.
+            logFallbackFailure(
+                recoveryPhase, remaining, unavailable, "KEEP_EXISTING_RESULT", result, 0);
           }
         }
       }
@@ -577,6 +629,51 @@ public class OpenAiPortfolioAnalysisClient implements PortfolioAnalysisAiClient 
           .log(LogEvent.PORTFOLIO_ANALYSIS_FAILED.message());
       throw exception;
     }
+  }
+
+  private PortfolioAnalysisResult verifyEvidence(
+      PortfolioAnalysisResult result, PortfolioAnalysisEvidence evidence, String phase) {
+    String previous = MDC.get("validationPhase");
+    try {
+      MDC.put("validationPhase", phase);
+      return evidenceVerifier.verifyPrepared(result, evidence.documents());
+    } finally {
+      if (previous == null) MDC.remove("validationPhase");
+      else MDC.put("validationPhase", previous);
+    }
+  }
+
+  private void logFallbackFailure(
+      String phase,
+      List<PortfolioAnalysisTarget> targets,
+      RuntimeException failure,
+      String outcome,
+      PortfolioAnalysisResult result,
+      long restoredCount) {
+    long supported = result.impacts().stream().filter(impact -> impact.direction() != null).count();
+    var event =
+        log.atWarn()
+            .addKeyValue("event", "portfolio.analysis.fallback.failed")
+            .addKeyValue("phase", phase)
+            .addKeyValue("targetCount", targets.size())
+            .addKeyValue(
+                "assets", targets.stream().map(PortfolioAnalysisTarget::assetName).toList())
+            .addKeyValue("errorType", failure.getClass().getSimpleName())
+            .addKeyValue("outcome", outcome)
+            .addKeyValue("restoredCount", restoredCount)
+            .addKeyValue("supportedCount", supported)
+            .addKeyValue("withheldCount", result.impacts().size() - supported);
+    if (failure instanceof HttpStatusCodeException http)
+      event.addKeyValue("httpStatus", http.getStatusCode().value());
+    if (failure instanceof BusinessException business)
+      event.addKeyValue(
+          "validationReason",
+          failure instanceof InvalidResponseException invalid
+              ? invalid.reason
+              : business.errorCode().code());
+    if (failure instanceof InvalidResponseException invalid)
+      event.addKeyValue("validationField", invalid.field);
+    event.log("포트폴리오 보정·복구 실패 후 처리 결정");
   }
 
   private String call(Map<String, Object> request, String phase) {
